@@ -1,0 +1,147 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(speedtest VERSION 0.1.0 LANGUAGES C CXX)
+
+include(FetchContent)
+
+option(BUILD_TESTING "Build unit tests" ON)
+option(SPEEDTEST_ENABLE_SANITIZERS "Enable ASan and UBSan" OFF)
+option(SPEEDTEST_WERROR "Treat compiler warnings as errors" ON)
+
+# --- Dependencies via FetchContent ---
+
+# FTXUI v7 (declarative functional TUI)
+set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    ftxui
+    URL https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
+# libcurl (HTTP/HTTPS-only static build)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING_SAVED ${BUILD_TESTING})
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(HTTP_ONLY ON CACHE BOOL "" FORCE)
+set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
+set(CURL_USE_GSASL OFF CACHE BOOL "" FORCE)
+set(CURL_USE_GSSAPI OFF CACHE BOOL "" FORCE)
+set(CURL_BROTLI OFF CACHE BOOL "" FORCE)
+set(CURL_ZSTD OFF CACHE BOOL "" FORCE)
+set(CURL_ENABLE_EXPORT_TARGET OFF CACHE BOOL "" FORCE)
+set(ENABLE_CURL_MANUAL OFF CACHE BOOL "" FORCE)
+set(USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
+set(USE_NGHTTP2 OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    curl
+    URL https://github.com/curl/curl/releases/download/curl-8_24_0/curl-8.24.0.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
+FetchContent_MakeAvailable(ftxui curl)
+
+set(BUILD_TESTING ${BUILD_TESTING_SAVED} CACHE BOOL "Build unit tests" FORCE)
+
+if(BUILD_TESTING)
+    FetchContent_Declare(
+        Catch2
+        URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.16.1.tar.gz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(Catch2)
+endif()
+
+# --- Project targets ---
+
+set(SPEEDTEST_WARNINGS
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wshadow
+    -Wnon-virtual-dtor
+    -Wold-style-cast
+    -Wcast-align
+    -Wunused
+    -Woverloaded-virtual
+    -Wconversion
+    -Wsign-conversion
+    -Wdouble-promotion
+    -Wmisleading-indentation
+    -Wnull-dereference
+    -Wformat=2
+    -Wimplicit-fallthrough
+)
+
+if(SPEEDTEST_WERROR)
+    list(APPEND SPEEDTEST_WARNINGS -Werror)
+endif()
+
+if(SPEEDTEST_ENABLE_SANITIZERS)
+    set(SPEEDTEST_SANITIZER_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+    set(SPEEDTEST_SANITIZER_LINKS -fsanitize=address,undefined)
+endif()
+
+add_library(speedtest_core STATIC
+    src/parse.cpp
+    src/metrics.cpp
+    src/state.cpp
+    src/view.cpp
+)
+
+target_include_directories(speedtest_core PUBLIC src)
+target_compile_features(speedtest_core PUBLIC cxx_std_23)
+set_target_properties(speedtest_core PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(speedtest_core PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_options(speedtest_core PUBLIC ${SPEEDTEST_SANITIZER_LINKS})
+target_link_libraries(speedtest_core
+    PUBLIC
+        ftxui::dom
+        ftxui::screen
+)
+
+add_library(speedtest_io STATIC
+    src/network.cpp
+    src/app.cpp
+)
+
+target_compile_features(speedtest_io PUBLIC cxx_std_23)
+set_target_properties(speedtest_io PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(speedtest_io PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_libraries(speedtest_io
+    PUBLIC
+        speedtest_core
+    PRIVATE
+        ftxui::component
+        CURL::libcurl
+)
+
+add_executable(speedtest src/main.cpp)
+target_compile_features(speedtest PRIVATE cxx_std_23)
+set_target_properties(speedtest PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(speedtest PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_libraries(speedtest PRIVATE speedtest_io)
+
+if(BUILD_TESTING)
+    enable_testing()
+    include(CTest)
+    include(Catch)
+
+    add_executable(speedtest_tests tests/test_main.cpp)
+    target_compile_features(speedtest_tests PRIVATE cxx_std_23)
+    set_target_properties(speedtest_tests PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(speedtest_tests PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+    # Catch2 TEST_CASE expands __COUNTER__, which triggers -Wc2y-extensions on Clang 23.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(speedtest_tests PRIVATE -Wno-c2y-extensions)
+    endif()
+    target_link_libraries(speedtest_tests PRIVATE speedtest_core Catch2::Catch2WithMain)
+    catch_discover_tests(speedtest_tests)
+endif()
