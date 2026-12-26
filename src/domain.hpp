@@ -183,6 +183,13 @@ struct ResizedMsg {
 
 struct RestartRequestedMsg {};
 
+enum class GraphMode : std::uint8_t {
+    Split,
+    Overlay,
+};
+
+struct ToggleGraphModeMsg {};
+
 struct QuitRequestedMsg {};
 
 using Msg = std::variant<PhaseChangedMsg,
@@ -196,12 +203,14 @@ using Msg = std::variant<PhaseChangedMsg,
                          TickMsg,
                          ResizedMsg,
                          RestartRequestedMsg,
+                         ToggleGraphModeMsg,
                          QuitRequestedMsg>;
 
 struct Model {
     SpeedTestConfig m_config{};
     TerminalSize m_terminal{};
     bool m_use_color = true;
+    GraphMode m_graph_mode = GraphMode::Split;
     Phase m_phase = Phase::Idle;
     std::size_t m_run_id = 1;
     std::size_t m_frame = 0;

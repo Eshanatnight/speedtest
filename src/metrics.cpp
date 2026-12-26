@@ -3,6 +3,7 @@
 #include "domain.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -160,6 +161,275 @@ auto format_speed(double mbps) -> std::string {
         return std::format("{:.0f} Kbps", mbps * UNITS_PER_KILO);
     }
     return std::format("{:.2f} Mbps", mbps);
+}
+
+static constexpr double DECIMAL_BASE = 10.0;
+static constexpr double GAUGE_KNEE_MBPS = 5.0;
+static constexpr double DIAL_TIER_1_MBPS = 1000.0;
+static constexpr double DIAL_TIER_2_MBPS = 2500.0;
+static constexpr double DIAL_TIER_3_MBPS = 5000.0;
+static constexpr double DIAL_TIER_4_MBPS = 10000.0;
+static constexpr double WHOLE_NUMBER_TOLERANCE = 0.05;
+static constexpr double AXIS_SMALL_THRESHOLD = 10.0;
+static constexpr std::array<double, 8> NICE_STEPS = {1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.5};
+
+// Quality rating scoring thresholds and weights
+static constexpr double LAT_GREAT_MS = 15.0;
+static constexpr double LAT_GOOD_MS = 30.0;
+static constexpr double LAT_OK_MS = 60.0;
+static constexpr double LAT_SLOW_MS = 120.0;
+static constexpr int LAT_SCORE_GREAT = 30;
+static constexpr int LAT_SCORE_GOOD = 25;
+static constexpr int LAT_SCORE_OK = 18;
+static constexpr int LAT_SCORE_SLOW = 10;
+static constexpr int LAT_SCORE_POOR = 4;
+
+static constexpr double JIT_GREAT_MS = 2.0;
+static constexpr double JIT_GOOD_MS = 5.0;
+static constexpr double JIT_OK_MS = 15.0;
+static constexpr int JIT_SCORE_GREAT = 15;
+static constexpr int JIT_SCORE_GOOD = 12;
+static constexpr int JIT_SCORE_OK = 7;
+static constexpr int JIT_SCORE_POOR = 2;
+
+static constexpr double LOSS_GOOD_PCT = 1.0;
+static constexpr double LOSS_OK_PCT = 5.0;
+static constexpr int LOSS_SCORE_ZERO = 15;
+static constexpr int LOSS_SCORE_LOW = 10;
+static constexpr int LOSS_SCORE_MED = 5;
+
+static constexpr double DL_TIER_1_MBPS = 250.0;
+static constexpr double DL_TIER_2_MBPS = 100.0;
+static constexpr double DL_TIER_3_MBPS = 50.0;
+static constexpr double DL_TIER_4_MBPS = 25.0;
+static constexpr double DL_TIER_5_MBPS = 10.0;
+static constexpr int DL_SCORE_1 = 25;
+static constexpr int DL_SCORE_2 = 21;
+static constexpr int DL_SCORE_3 = 17;
+static constexpr int DL_SCORE_4 = 12;
+static constexpr int DL_SCORE_5 = 7;
+static constexpr int DL_SCORE_POOR = 3;
+
+static constexpr double UL_TIER_1_MBPS = 100.0;
+static constexpr double UL_TIER_2_MBPS = 50.0;
+static constexpr double UL_TIER_3_MBPS = 20.0;
+static constexpr double UL_TIER_4_MBPS = 5.0;
+static constexpr int UL_SCORE_1 = 15;
+static constexpr int UL_SCORE_2 = 12;
+static constexpr int UL_SCORE_3 = 9;
+static constexpr int UL_SCORE_4 = 5;
+static constexpr int UL_SCORE_POOR = 2;
+
+static constexpr int MAX_SCORE_SCALE = 100;
+static constexpr int MAX_SCORE_NO_UPLOAD = 85;
+static constexpr int GRADE_A_PLUS_MIN = 90;
+static constexpr int GRADE_A_MIN = 80;
+static constexpr int GRADE_B_MIN = 68;
+static constexpr int GRADE_C_MIN = 50;
+
+[[nodiscard]] static auto score_latency(double avg_ms) noexcept -> int {
+    if (avg_ms <= LAT_GREAT_MS) {
+        return LAT_SCORE_GREAT;
+    }
+    if (avg_ms <= LAT_GOOD_MS) {
+        return LAT_SCORE_GOOD;
+    }
+    if (avg_ms <= LAT_OK_MS) {
+        return LAT_SCORE_OK;
+    }
+    if (avg_ms <= LAT_SLOW_MS) {
+        return LAT_SCORE_SLOW;
+    }
+    return LAT_SCORE_POOR;
+}
+
+[[nodiscard]] static auto score_jitter(double jitter_ms) noexcept -> int {
+    if (jitter_ms <= JIT_GREAT_MS) {
+        return JIT_SCORE_GREAT;
+    }
+    if (jitter_ms <= JIT_GOOD_MS) {
+        return JIT_SCORE_GOOD;
+    }
+    if (jitter_ms <= JIT_OK_MS) {
+        return JIT_SCORE_OK;
+    }
+    return JIT_SCORE_POOR;
+}
+
+[[nodiscard]] static auto score_loss(double loss_pct) noexcept -> int {
+    if (loss_pct <= 0.0) {
+        return LOSS_SCORE_ZERO;
+    }
+    if (loss_pct <= LOSS_GOOD_PCT) {
+        return LOSS_SCORE_LOW;
+    }
+    if (loss_pct <= LOSS_OK_PCT) {
+        return LOSS_SCORE_MED;
+    }
+    return 0;
+}
+
+[[nodiscard]] static auto score_download(double mbps) noexcept -> int {
+    if (mbps >= DL_TIER_1_MBPS) {
+        return DL_SCORE_1;
+    }
+    if (mbps >= DL_TIER_2_MBPS) {
+        return DL_SCORE_2;
+    }
+    if (mbps >= DL_TIER_3_MBPS) {
+        return DL_SCORE_3;
+    }
+    if (mbps >= DL_TIER_4_MBPS) {
+        return DL_SCORE_4;
+    }
+    if (mbps >= DL_TIER_5_MBPS) {
+        return DL_SCORE_5;
+    }
+    return DL_SCORE_POOR;
+}
+
+[[nodiscard]] static auto score_upload(double mbps) noexcept -> int {
+    if (mbps >= UL_TIER_1_MBPS) {
+        return UL_SCORE_1;
+    }
+    if (mbps >= UL_TIER_2_MBPS) {
+        return UL_SCORE_2;
+    }
+    if (mbps >= UL_TIER_3_MBPS) {
+        return UL_SCORE_3;
+    }
+    if (mbps >= UL_TIER_4_MBPS) {
+        return UL_SCORE_4;
+    }
+    return UL_SCORE_POOR;
+}
+
+auto nice_axis_max(double value) noexcept -> double {
+    if (!std::isfinite(value) || value <= 0.0) {
+        return 1.0;
+    }
+    const double exponent = std::floor(std::log10(value));
+    const double base = std::pow(DECIMAL_BASE, exponent);
+    const double normalized = value / base;
+    for (const double step : NICE_STEPS) {
+        if (normalized <= step) {
+            return step * base;
+        }
+    }
+    return DECIMAL_BASE * base;
+}
+
+auto dial_ceiling_mbps(double peak_mbps) noexcept -> double {
+    if (!std::isfinite(peak_mbps) || peak_mbps <= DIAL_TIER_1_MBPS) {
+        return DIAL_TIER_1_MBPS;
+    }
+    if (peak_mbps <= DIAL_TIER_2_MBPS) {
+        return DIAL_TIER_2_MBPS;
+    }
+    if (peak_mbps <= DIAL_TIER_3_MBPS) {
+        return DIAL_TIER_3_MBPS;
+    }
+    if (peak_mbps <= DIAL_TIER_4_MBPS) {
+        return DIAL_TIER_4_MBPS;
+    }
+    return nice_axis_max(peak_mbps);
+}
+
+auto speed_gauge_ratio(double mbps) noexcept -> double { return speed_gauge_ratio(mbps, DEFAULT_DIAL_CEILING_MBPS); }
+
+auto speed_gauge_ratio(double mbps, double ceiling_mbps) noexcept -> double {
+    if (!std::isfinite(mbps) || mbps <= 0.0 || !std::isfinite(ceiling_mbps) || ceiling_mbps <= 0.0) {
+        return 0.0;
+    }
+    const double ratio = std::log1p(mbps / GAUGE_KNEE_MBPS) / std::log1p(ceiling_mbps / GAUGE_KNEE_MBPS);
+    return std::clamp(ratio, 0.0, 1.0);
+}
+
+auto compute_histogram(std::span<const double> values,
+                       std::size_t bins, // NOLINT(bugprone-easily-swappable-parameters)
+                       double min_val,
+                       double max_val) -> std::vector<std::size_t> {
+    if (bins == 0) {
+        return {};
+    }
+    std::vector<std::size_t> counts(bins, 0);
+    if (values.empty()) {
+        return counts;
+    }
+    const double span = max_val - min_val;
+    for (const double val : values) {
+        if (!std::isfinite(val)) {
+            continue;
+        }
+        if (span <= 0.0) {
+            ++counts.at(bins / 2);
+            continue;
+        }
+        const double norm = std::clamp((val - min_val) / span, 0.0, 1.0);
+        const auto idx = std::min(bins - 1, static_cast<std::size_t>(norm * static_cast<double>(bins)));
+        ++counts.at(idx);
+    }
+    return counts;
+}
+
+auto compute_quality_rating(const std::optional<LatencyStats>& latency,
+                            const std::optional<TransferStats>& download,
+                            const std::optional<TransferStats>& upload) noexcept -> std::optional<QualityRating> {
+    if (!latency || !download) {
+        return std::nullopt;
+    }
+
+    int score = score_latency(latency->m_avg_ms) + score_jitter(latency->m_jitter_ms) +
+                score_loss(latency->m_packet_loss_pct) + score_download(download->m_mbps);
+    if (upload) {
+        score += score_upload(upload->m_mbps);
+    } else {
+        score = (score * MAX_SCORE_SCALE) / MAX_SCORE_NO_UPLOAD;
+    }
+
+    if (score >= GRADE_A_PLUS_MIN) {
+        return QualityRating{.m_grade = "A+", .m_label = "Excellent"};
+    }
+    if (score >= GRADE_A_MIN) {
+        return QualityRating{.m_grade = "A", .m_label = "Great"};
+    }
+    if (score >= GRADE_B_MIN) {
+        return QualityRating{.m_grade = "B", .m_label = "Good"};
+    }
+    if (score >= GRADE_C_MIN) {
+        return QualityRating{.m_grade = "C", .m_label = "Fair"};
+    }
+    return QualityRating{.m_grade = "D", .m_label = "Poor"};
+}
+
+auto format_axis_speed(double mbps) -> std::string {
+    if (!std::isfinite(mbps) || mbps <= 0.0) {
+        return "0";
+    }
+    if (mbps >= UNITS_PER_KILO) {
+        const double gbps = mbps / UNITS_PER_KILO;
+        const bool is_whole = std::abs(gbps - std::round(gbps)) < WHOLE_NUMBER_TOLERANCE;
+        return is_whole ? std::format("{:.0f}G", gbps) : std::format("{:.1f}G", gbps);
+    }
+    if (mbps < 1.0) {
+        return std::format("{:.0f}K", mbps * UNITS_PER_KILO);
+    }
+    if (mbps < AXIS_SMALL_THRESHOLD) {
+        const bool is_whole = std::abs(mbps - std::round(mbps)) < WHOLE_NUMBER_TOLERANCE;
+        return is_whole ? std::format("{:.0f}", mbps) : std::format("{:.1f}", mbps);
+    }
+    return std::format("{:.0f}", mbps);
+}
+
+auto format_axis_ms(double millis) -> std::string {
+    if (!std::isfinite(millis) || millis <= 0.0) {
+        return "0";
+    }
+    if (millis < AXIS_SMALL_THRESHOLD) {
+        const bool is_whole = std::abs(millis - std::round(millis)) < WHOLE_NUMBER_TOLERANCE;
+        return is_whole ? std::format("{:.0f}", millis) : std::format("{:.1f}", millis);
+    }
+    return std::format("{:.0f}", millis);
 }
 
 auto format_bytes(std::uint64_t bytes) -> std::string {

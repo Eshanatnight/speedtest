@@ -185,6 +185,11 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
         }
         return true;
     }
+    if (event == ftxui::Event::Character('g') || event == ftxui::Event::Character('G') ||
+        event == ftxui::Event::Tab) {
+        model = update(std::move(model), ToggleGraphModeMsg{});
+        return true;
+    }
     return false;
 }
 
@@ -219,12 +224,15 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
         worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id,
                                &animating](const std::stop_token& stop_tok) -> void {
             const auto post_msg = [&](Msg msg) -> void {
-                screen.Post([&model, &active_run_id, &animating, this_run_id, queued = std::move(msg)] mutable -> void {
+                screen.Post(
+                    [&screen, &model, &active_run_id, &animating, this_run_id, queued = std::move(msg)] mutable -> void {
                     if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
                         return;
                     }
                     model = update(std::move(model), queued);
                     animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
+                    // FTXUI v7 Post(Closure) does not invalidate frame_valid_; Event::Custom forces a redraw.
+                    screen.PostEvent(ftxui::Event::Custom);
                 });
             };
             execute_worker(*cfg, stop_tok, post_msg);
@@ -246,8 +254,10 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
             }
             if (animating.load(std::memory_order_relaxed)) {
                 const std::size_t next_frame = ++frame;
-                screen.Post(
-                    [&model, next_frame] -> void { model = update(std::move(model), TickMsg{.m_frame = next_frame}); });
+                screen.Post([&screen, &model, next_frame] -> void {
+                    model = update(std::move(model), TickMsg{.m_frame = next_frame});
+                    screen.PostEvent(ftxui::Event::Custom);
+                });
             }
         }
     }};
