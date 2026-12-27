@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -54,11 +54,32 @@ jobs:
           echo "OPENSSL_ROOT_DIR=${OPENSSL_PREFIX}" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${OPENSSL_PREFIX}/lib/pkgconfig" >> "$GITHUB_ENV"
 
-      - name: Configure
+      - name: Set up MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure (POSIX)
+        if: runner.os != 'Windows'
         run: cmake --preset release
 
-      - name: Build
+      - name: Build (POSIX)
+        if: runner.os != 'Windows'
         run: cmake --build --preset release
 
-      - name: Test
+      - name: Test (POSIX)
+        if: runner.os != 'Windows'
         run: ctest --preset release --output-on-failure
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPEEDTEST_WERROR=ON -DBUILD_TESTING=ON
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build/release
+
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build/release --output-on-failure
