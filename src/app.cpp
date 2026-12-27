@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include "domain.hpp"
 #include "metrics.hpp"
 #include "network.hpp"
 #include "parse.hpp"
@@ -7,31 +8,41 @@
 #include "view.hpp"
 
 #include <ftxui/component/component.hpp>
+#include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/screen_interactive.hpp>
+#include <ftxui/dom/node.hpp>
 #ifdef _WIN32
 #include <io.h>
+
+#include <algorithm>
+#include <limits>
 #else
 #include <unistd.h>
 #endif
 
-#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdio>
-#include <limits>
+#include <exception>
+#include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <print>
+#include <stop_token>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace speedtest {
-namespace {
 
-[[nodiscard]] bool is_tty_stdin() noexcept {
+static constexpr auto TICK_INTERVAL = std::chrono::milliseconds{100};
+
+[[nodiscard]] static auto is_tty_stdin() noexcept -> bool {
 #ifdef _WIN32
     return ::_isatty(::_fileno(stdin)) == 1;
 #else
@@ -39,7 +50,7 @@ namespace {
 #endif
 }
 
-[[nodiscard]] bool is_tty_stdout() noexcept {
+[[nodiscard]] static auto is_tty_stdout() noexcept -> bool {
 #ifdef _WIN32
     return ::_isatty(::_fileno(stdout)) == 1;
 #else
@@ -47,7 +58,7 @@ namespace {
 #endif
 }
 
-[[nodiscard]] bool is_tty_stderr() noexcept {
+[[nodiscard]] static auto is_tty_stderr() noexcept -> bool {
 #ifdef _WIN32
     return ::_isatty(::_fileno(stderr)) == 1;
 #else
@@ -55,39 +66,35 @@ namespace {
 #endif
 }
 
-void write_stderr(std::string_view data) noexcept {
+static auto write_stderr(std::string_view data) noexcept -> void {
 #ifdef _WIN32
-    const int fd = ::_fileno(stderr);
-    const char* ptr = data.data();
-    std::size_t remaining = data.size();
-    while (remaining > 0) {
+    const int desc = ::_fileno(stderr);
+    std::string_view remaining = data;
+    while (!remaining.empty()) {
         const auto chunk = static_cast<unsigned int>(
-            std::min<std::size_t>(remaining, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-        const int written = ::_write(fd, ptr, chunk);
+            std::min<std::size_t>(remaining.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        const int written = ::_write(desc, remaining.data(), chunk);
         if (written <= 0) {
             return;
         }
-        ptr += written;
-        remaining -= static_cast<std::size_t>(written);
+        remaining.remove_prefix(static_cast<std::size_t>(written));
     }
 #else
-    const char* ptr = data.data();
-    std::size_t remaining = data.size();
-    while (remaining > 0) {
-        const ssize_t written = ::write(STDERR_FILENO, ptr, remaining);
+    std::string_view remaining = data;
+    while (!remaining.empty()) {
+        const auto written = ::write(STDERR_FILENO, remaining.data(), remaining.size());
         if (written < 0) {
             if (errno == EINTR) {
                 continue;
             }
             return;
         }
-        ptr += written;
-        remaining -= static_cast<std::size_t>(written);
+        remaining.remove_prefix(static_cast<std::size_t>(written));
     }
 #endif
 }
 
-[[nodiscard]] bool resolve_color(ColorPolicy policy, bool tty) noexcept {
+[[nodiscard]] static auto resolve_color(ColorPolicy policy, bool tty) noexcept -> bool {
     switch (policy) {
         case ColorPolicy::Always: return true;
         case ColorPolicy::Never: return false;
@@ -96,12 +103,12 @@ void write_stderr(std::string_view data) noexcept {
     std::unreachable();
 }
 
-[[nodiscard]] constexpr bool is_phase_active(Phase phase) noexcept {
+[[nodiscard]] static constexpr auto is_phase_active(Phase phase) noexcept -> bool {
     return phase == Phase::Metadata || phase == Phase::Ping || phase == Phase::Download || phase == Phase::Upload;
 }
 
-[[nodiscard]] Result<int> run_cli_or_json(const CliOptions& options) {
-    CurlGlobalGuard curl_guard{};
+[[nodiscard]] static auto run_cli_or_json(const CliOptions& options) -> Result<int> {
+    const CurlGlobalGuard curl_guard{};
     const bool json_mode = options.m_mode == OutputMode::Json;
     const bool stderr_tty = is_tty_stderr();
     const bool stdout_tty = is_tty_stdout();
@@ -110,7 +117,7 @@ void write_stderr(std::string_view data) noexcept {
 
     Model model = initial_model(options.m_config, TerminalSize{}, resolve_color(options.m_color, stderr_tty));
     std::size_t frame = 0;
-    const auto emit = [&](const Msg& msg) {
+    const auto emit = [&](const Msg& msg) -> void {
         model = update(std::move(model), msg);
         if (show_progress) {
             model = update(std::move(model), TickMsg{.m_frame = ++frame});
@@ -137,19 +144,20 @@ void write_stderr(std::string_view data) noexcept {
     return 0;
 }
 
-void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const EmitFn& post_msg) noexcept {
+static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& stop_tok, const EmitFn& post_msg) noexcept
+    -> void {
     try {
-        const auto res = run_speedtest(cfg, post_msg, st);
+        const auto res = run_speedtest(cfg, post_msg, stop_tok);
         if (!res) {
-            if (res.error().m_kind == ErrorKind::Cancelled || st.stop_requested()) {
+            if (res.error().m_kind == ErrorKind::Cancelled || stop_tok.stop_requested()) {
                 post_msg(TestCancelledMsg{});
             } else {
                 post_msg(TestFailedMsg{.m_error = res.error()});
             }
         }
-    } catch (const std::exception& ex) {
+    } catch (const std::exception& exc) {
         try {
-            post_msg(TestFailedMsg{.m_error = AppError{.m_kind = ErrorKind::Internal, .m_message = ex.what()}});
+            post_msg(TestFailedMsg{.m_error = AppError{.m_kind = ErrorKind::Internal, .m_message = exc.what()}});
         } catch (...) {
             write_stderr("speedtest worker failed to report exception\n");
         }
@@ -158,10 +166,10 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
     }
 }
 
-[[nodiscard]] bool handle_tui_event(const ftxui::Event& event,
-                                    Model& model,
-                                    ftxui::ScreenInteractive& screen,
-                                    const std::function<void()>& start_worker) {
+[[nodiscard]] static auto handle_tui_event(const ftxui::Event& event,
+                                           Model& model,
+                                           ftxui::ScreenInteractive& screen,
+                                           const std::function<void()>& start_worker) -> bool {
     if (event == ftxui::Event::Character('q') || event == ftxui::Event::Character('Q') ||
         event == ftxui::Event::Escape) {
         model = update(std::move(model), QuitRequestedMsg{});
@@ -180,7 +188,7 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
     return false;
 }
 
-[[nodiscard]] Result<int> run_tui(const CliOptions& options) {
+[[nodiscard]] static auto run_tui(const CliOptions& options) -> Result<int> {
     if (!is_tty_stdin() || !is_tty_stdout()) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::Terminal,
@@ -188,7 +196,7 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
         });
     }
 
-    CurlGlobalGuard curl_guard{};
+    const CurlGlobalGuard curl_guard{};
     auto screen = ftxui::ScreenInteractive::Fullscreen();
 
     // Model is mutated strictly on the FTXUI UI thread via screen.Post / Event handlers.
@@ -198,7 +206,7 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
     std::atomic<bool> animating{true};
 
     std::jthread worker{};
-    const auto start_worker = [&] {
+    const auto start_worker = [&] -> void {
         if (worker.joinable()) {
             worker.request_stop();
             worker.join();
@@ -208,19 +216,19 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
         animating.store(true, std::memory_order_relaxed);
 
         const auto cfg = std::make_shared<const SpeedTestConfig>(model.m_config);
-        worker =
-            std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id, &animating](const std::stop_token& st) {
-                const auto post_msg = [&](Msg msg) {
-                    screen.Post([&model, &active_run_id, &animating, this_run_id, m = std::move(msg)] mutable {
-                        if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
-                            return;
-                        }
-                        model = update(std::move(model), m);
-                        animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
-                    });
-                };
-                execute_worker(*cfg, st, post_msg);
-            }};
+        worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id,
+                               &animating](const std::stop_token& stop_tok) -> void {
+            const auto post_msg = [&](Msg msg) -> void {
+                screen.Post([&model, &active_run_id, &animating, this_run_id, queued = std::move(msg)] mutable -> void {
+                    if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
+                        return;
+                    }
+                    model = update(std::move(model), queued);
+                    animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
+                });
+            };
+            execute_worker(*cfg, stop_tok, post_msg);
+        }};
     };
 
     start_worker();
@@ -228,24 +236,26 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
     // Drives smooth spinner animation without busy-waiting when idle.
     std::mutex ticker_mutex{};
     std::condition_variable_any ticker_cv{};
-    std::jthread ticker{[&](const std::stop_token& st) {
+    std::jthread ticker{[&](const std::stop_token& stop_tok) -> void {
         std::size_t frame = 0;
         std::unique_lock lock{ticker_mutex};
-        while (!st.stop_requested()) {
-            ticker_cv.wait_for(lock, st, std::chrono::milliseconds{100}, [&] { return st.stop_requested(); });
-            if (st.stop_requested()) {
+        while (!stop_tok.stop_requested()) {
+            ticker_cv.wait_for(lock, stop_tok, TICK_INTERVAL, [&] -> bool { return stop_tok.stop_requested(); });
+            if (stop_tok.stop_requested()) {
                 break;
             }
             if (animating.load(std::memory_order_relaxed)) {
                 const std::size_t next_frame = ++frame;
-                screen.Post([&model, next_frame] { model = update(std::move(model), TickMsg{.m_frame = next_frame}); });
+                screen.Post(
+                    [&model, next_frame] -> void { model = update(std::move(model), TickMsg{.m_frame = next_frame}); });
             }
         }
     }};
 
-    auto renderer = ftxui::Renderer([&model] { return render_tui(model); });
-    auto app_component = ftxui::CatchEvent(
-        renderer, [&](const ftxui::Event& event) { return handle_tui_event(event, model, screen, start_worker); });
+    const ftxui::Component renderer = ftxui::Renderer([&model] -> ftxui::Element { return render_tui(model); });
+    const ftxui::Component app_component = ftxui::CatchEvent(renderer, [&](const ftxui::Event& event) -> bool {
+        return handle_tui_event(event, model, screen, start_worker);
+    });
 
     screen.Loop(app_component);
 
@@ -263,9 +273,7 @@ void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const
     return 0;
 }
 
-} // namespace
-
-Result<int> run_app(const CliOptions& options, std::string_view program_name) {
+auto run_app(const CliOptions& options, std::string_view program_name) -> Result<int> {
     switch (options.m_mode) {
         case OutputMode::Help: std::print("{}", format_help(program_name)); return 0;
         case OutputMode::Version: std::println("speedtest {}", VERSION); return 0;

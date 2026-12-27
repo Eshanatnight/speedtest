@@ -34,7 +34,6 @@ jobs:
             cmake \
             libc++-23-dev \
             libc++abi-23-dev \
-            libclang-rt-23-dev \
             libssl-dev \
             ninja-build \
             pkg-config
@@ -45,8 +44,8 @@ jobs:
           clang --version
           clang-tidy --version
 
-      - name: Configure debug preset
-        run: cmake --preset debug
+      - name: Configure release preset
+        run: cmake --preset release
 
       - name: Run clang-tidy
-        run: clang-tidy -p build/debug src/*.cpp
+        run: clang-tidy -p build/release src/*.cpp

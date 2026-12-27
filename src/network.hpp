@@ -1,4 +1,5 @@
-#pragma once
+#ifndef NETWORK_HPP
+#define NETWORK_HPP
 
 #include "domain.hpp"
 
@@ -13,14 +14,16 @@ public:
     ~CurlGlobalGuard();
 
     CurlGlobalGuard(const CurlGlobalGuard&) = delete;
-    CurlGlobalGuard& operator=(const CurlGlobalGuard&) = delete;
+    auto operator=(const CurlGlobalGuard&) -> CurlGlobalGuard& = delete;
     CurlGlobalGuard(CurlGlobalGuard&&) = delete;
-    CurlGlobalGuard& operator=(CurlGlobalGuard&&) = delete;
+    auto operator=(CurlGlobalGuard&&) -> CurlGlobalGuard& = delete;
 };
 
 using EmitFn = std::function<void(Msg)>;
 
-[[nodiscard]] Result<TestResult>
-run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token);
+[[nodiscard]] auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token)
+    -> Result<TestResult>;
 
 } // namespace speedtest
+
+#endif // NETWORK_HPP
