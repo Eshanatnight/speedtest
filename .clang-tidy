@@ -1,17 +1,18 @@
 Checks: >
-  -*,
-  bugprone-*,
-  performance-*,
-  readability-*,
-  modernize-*,
-  cppcoreguidelines-*,
-  -cppcoreguidelines-avoid-magic-numbers,
-  -readability-magic-numbers,
-  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  *,
+  -llvmlibc-*,
+  -altera-*,
+  -fuchsia-default-arguments-calls,
+  -fuchsia-overloaded-operator,
+  -fuchsia-multiple-inheritance,
+  -fuchsia-trailing-return,
+  -llvm-header-guard,
+  -misc-multiple-inheritance,
+  -misc-use-anonymous-namespace,
+  -misc-header-include-cycle,
   -cppcoreguidelines-pro-type-vararg,
   -cppcoreguidelines-pro-type-union-access,
-  -readability-identifier-length,
-  -readability-redundant-member-init,
-  -modernize-use-trailing-return-type
+  -google-runtime-int,
+  -readability-redundant-member-init
 WarningsAsErrors: '*'
 HeaderFilterRegex: '/src/[^/]*$'

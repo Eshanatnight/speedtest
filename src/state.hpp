@@ -1,11 +1,14 @@
-#pragma once
+#ifndef STATE_HPP
+#define STATE_HPP
 
 #include "domain.hpp"
 
 namespace speedtest {
 
-[[nodiscard]] Model initial_model(SpeedTestConfig config, TerminalSize terminal, bool use_color);
-[[nodiscard]] Model update(Model state, const Msg& msg);
-[[nodiscard]] TestResult to_test_result(const Model& state);
+[[nodiscard]] auto initial_model(SpeedTestConfig config, TerminalSize terminal, bool use_color) -> Model;
+[[nodiscard]] auto update(Model state, const Msg& msg) -> Model;
+[[nodiscard]] auto to_test_result(const Model& state) -> TestResult;
 
 } // namespace speedtest
+
+#endif // STATE_HPP

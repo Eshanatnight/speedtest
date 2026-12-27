@@ -1,4 +1,5 @@
-#pragma once
+#ifndef PARSE_HPP
+#define PARSE_HPP
 
 #include "domain.hpp"
 
@@ -9,12 +10,14 @@
 
 namespace speedtest {
 
-[[nodiscard]] Result<CliOptions> parse_cli(std::span<const std::string_view> args);
-[[nodiscard]] Result<std::string> validate_endpoint(std::string_view raw_url);
-[[nodiscard]] Metadata parse_trace(std::string_view body);
-[[nodiscard]] Metadata parse_meta_json(std::string_view body);
-[[nodiscard]] Metadata merge_metadata(Metadata primary, const Metadata& fallback);
-[[nodiscard]] std::optional<double> parse_server_timing_ms(std::string_view header_line);
-[[nodiscard]] std::string format_help(std::string_view program_name);
+[[nodiscard]] auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions>;
+[[nodiscard]] auto validate_endpoint(std::string_view raw_url) -> Result<std::string>;
+[[nodiscard]] auto parse_trace(std::string_view body) -> Metadata;
+[[nodiscard]] auto parse_meta_json(std::string_view body) -> Metadata;
+[[nodiscard]] auto merge_metadata(Metadata primary, const Metadata& fallback) -> Metadata;
+[[nodiscard]] auto parse_server_timing_ms(std::string_view header_line) -> std::optional<double>;
+[[nodiscard]] auto format_help(std::string_view program_name) -> std::string;
 
 } // namespace speedtest
+
+#endif // PARSE_HPP

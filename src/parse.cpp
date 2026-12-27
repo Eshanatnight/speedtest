@@ -1,35 +1,61 @@
 #include "parse.hpp"
 
+#include "domain.hpp"
+
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
+#include <memory>
+#include <optional>
 #include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
 
 namespace speedtest {
-namespace {
 
-constexpr std::size_t MAX_META_BYTES = 64UZ * 1024UZ;
-constexpr std::size_t MAX_URL_BYTES = 2048UZ;
-constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
+static constexpr std::size_t MAX_META_BYTES = 64UZ * BYTES_PER_KIB;
+static constexpr std::size_t MAX_URL_BYTES = 2048UZ;
+static constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
+static constexpr std::size_t JSON_RESERVE_BYTES = 32UZ;
+static constexpr unsigned char ASCII_SPACE = 0x20U;
+static constexpr unsigned char ASCII_DEL = 0x7fU;
+static constexpr std::size_t MIN_PINGS = 1;
+static constexpr std::size_t MAX_PINGS = 50;
+static constexpr std::size_t MIN_STREAMS = 1;
+static constexpr std::size_t MAX_STREAMS = 8;
+static constexpr std::size_t MIN_DURATION_SECONDS = 1;
+static constexpr std::size_t MAX_DURATION_SECONDS = 60;
+static constexpr std::size_t QUICK_PING_COUNT = 5;
+static constexpr std::size_t QUICK_STREAM_COUNT = 2;
+static constexpr std::int64_t QUICK_DURATION_SECONDS = 4;
+static constexpr std::size_t DUR_TOKEN_LENGTH = 4;
 
-[[nodiscard]] std::string_view trim(std::string_view sv) noexcept {
-    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
-        sv.remove_prefix(1);
+[[nodiscard]] static auto trim(std::string_view text) noexcept -> std::string_view {
+    while (!text.empty() &&
+           (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n')) {
+        text.remove_prefix(1);
     }
-    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
-        sv.remove_suffix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n')) {
+        text.remove_suffix(1);
     }
-    return sv;
+    return text;
 }
 
-[[nodiscard]] Result<std::size_t>
-parse_bounded_size(std::string_view text, std::string_view name, std::size_t min_val, std::size_t max_val) {
+[[nodiscard]] static auto
+parse_bounded_size(std::string_view text, std::string_view name, std::size_t min_val, std::size_t max_val)
+    -> Result<std::size_t> {
     std::size_t value = 0;
-    const auto* begin = text.data();
-    const auto* end = text.data() + text.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, value);
-    if (ec != std::errc{} || ptr != end) {
+    const auto* begin = std::to_address(text.begin());
+    const auto* end = std::to_address(text.end());
+    const auto [ptr, err_code] = std::from_chars(begin, end, value);
+    if (err_code != std::errc{} || ptr != end) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
             .m_message =
@@ -45,8 +71,8 @@ parse_bounded_size(std::string_view text, std::string_view name, std::size_t min
     return value;
 }
 
-[[nodiscard]] Result<std::string_view>
-take_value(std::span<const std::string_view> args, std::size_t& idx, std::string_view flag) {
+[[nodiscard]] static auto take_value(std::span<const std::string_view> args, std::size_t& idx, std::string_view flag)
+    -> Result<std::string_view> {
     if (idx + 1 >= args.size()) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
@@ -57,34 +83,36 @@ take_value(std::span<const std::string_view> args, std::size_t& idx, std::string
     return args.subspan(idx, 1).front();
 }
 
-[[nodiscard]] bool has_control_or_space(std::string_view sv) noexcept {
-    return std::ranges::any_of(sv, [](char ch) {
-        const auto uch = static_cast<unsigned char>(ch);
-        return uch <= 0x20U || uch == 0x7fU;
+[[nodiscard]] static auto has_control_or_space(std::string_view text) noexcept -> bool {
+    return std::ranges::any_of(text, [](char chr) -> bool {
+        const auto uch = static_cast<unsigned char>(chr);
+        return uch <= ASCII_SPACE || uch == ASCII_DEL;
     });
 }
 
+namespace {
 struct JsonKey {
     std::string_view m_name;
 };
+} // namespace
 
-void skip_json_ws(std::string_view& rest) noexcept {
+static auto skip_json_ws(std::string_view& rest) noexcept -> void {
     while (!rest.empty() &&
            (rest.front() == ' ' || rest.front() == '\t' || rest.front() == '\r' || rest.front() == '\n')) {
         rest.remove_prefix(1);
     }
 }
 
-[[nodiscard]] std::optional<std::string> read_json_string_body(std::string_view& rest) {
+[[nodiscard]] static auto read_json_string_body(std::string_view& rest) -> std::optional<std::string> {
     std::string out;
-    out.reserve(32);
+    out.reserve(JSON_RESERVE_BYTES);
     while (!rest.empty() && out.size() < MAX_FIELD_BYTES) {
-        const char ch = rest.front();
+        const char chr = rest.front();
         rest.remove_prefix(1);
-        if (ch == '"') {
+        if (chr == '"') {
             return out;
         }
-        if (ch == '\\') {
+        if (chr == '\\') {
             if (rest.empty()) {
                 return std::nullopt;
             }
@@ -102,13 +130,13 @@ void skip_json_ws(std::string_view& rest) noexcept {
                 default: out.push_back(esc); break;
             }
         } else {
-            out.push_back(ch);
+            out.push_back(chr);
         }
     }
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<std::string> extract_json_string(std::string_view json, JsonKey key) {
+[[nodiscard]] static auto extract_json_string(std::string_view json, JsonKey key) -> std::optional<std::string> {
     const std::string needle = std::format("\"{}\"", key.m_name);
     std::string_view rest = json;
     while (!rest.empty()) {
@@ -132,12 +160,12 @@ void skip_json_ws(std::string_view& rest) noexcept {
     return std::nullopt;
 }
 
-[[nodiscard]] Result<double> parse_double(std::string_view text) {
+[[nodiscard]] static auto parse_double(std::string_view text) -> Result<double> {
     double value = 0.0;
-    const auto* begin = text.data();
-    const auto* end = text.data() + text.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, value);
-    if (ec != std::errc{} || ptr != end || !std::isfinite(value)) {
+    const auto* begin = std::to_address(text.begin());
+    const auto* end = std::to_address(text.end());
+    const auto [ptr, err_code] = std::from_chars(begin, end, value);
+    if (err_code != std::errc{} || ptr != end || !std::isfinite(value)) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
             .m_message = "Invalid floating-point value",
@@ -146,13 +174,12 @@ void skip_json_ws(std::string_view& rest) noexcept {
     return value;
 }
 
-[[nodiscard]] std::string_view take_non_empty(std::string_view a, std::string_view b) noexcept {
-    return a.empty() ? b : a;
+[[nodiscard]] static auto take_non_empty(std::string_view primary, std::string_view fallback) noexcept
+    -> std::string_view {
+    return primary.empty() ? fallback : primary;
 }
 
-} // namespace
-
-Result<std::string> validate_endpoint(std::string_view raw_url) {
+auto validate_endpoint(std::string_view raw_url) -> Result<std::string> {
     const auto url = trim(raw_url);
     if (url.empty() || url.size() > MAX_URL_BYTES) {
         return std::unexpected(AppError{
@@ -175,7 +202,7 @@ Result<std::string> validate_endpoint(std::string_view raw_url) {
         });
     }
     const auto scheme_len = is_https ? std::string_view{"https://"}.size() : std::string_view{"http://"}.size();
-    auto rest = url.substr(scheme_len);
+    const auto rest = url.substr(scheme_len);
     const auto slash_pos = rest.find('/');
     const auto authority = slash_pos == std::string_view::npos ? rest : rest.substr(0, slash_pos);
     if (authority.empty()) {
@@ -192,6 +219,7 @@ Result<std::string> validate_endpoint(std::string_view raw_url) {
     return normalized;
 }
 
+namespace {
 struct CliParseState {
     CliOptions m_options;
     bool m_saw_mode = false;
@@ -200,8 +228,9 @@ struct CliParseState {
     bool m_saw_duration = false;
     bool m_stop = false;
 };
+} // namespace
 
-[[nodiscard]] Result<void> set_cli_mode(CliParseState& state, OutputMode mode) {
+[[nodiscard]] static auto set_cli_mode(CliParseState& state, OutputMode mode) -> Result<void> {
     if (mode == OutputMode::Help || mode == OutputMode::Version) {
         state.m_options.m_mode = mode;
         state.m_stop = true;
@@ -218,13 +247,13 @@ struct CliParseState {
     return {};
 }
 
-[[nodiscard]] Result<void> parse_cli_value_option(std::string_view arg,
-                                                  std::span<const std::string_view> args,
-                                                  std::size_t& idx,
-                                                  CliParseState& state) {
+[[nodiscard]] static auto parse_cli_value_option(std::string_view arg,
+                                                 std::span<const std::string_view> args,
+                                                 std::size_t& idx,
+                                                 CliParseState& state) -> Result<void> {
     if (arg == "--pings") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
-            return parse_bounded_size(v, "--pings", 1, 50);
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
+            return parse_bounded_size(val, "--pings", MIN_PINGS, MAX_PINGS);
         });
         if (!parsed) {
             return std::unexpected(parsed.error());
@@ -234,8 +263,8 @@ struct CliParseState {
         return {};
     }
     if (arg == "--streams") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
-            return parse_bounded_size(v, "--streams", 1, 8);
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
+            return parse_bounded_size(val, "--streams", MIN_STREAMS, MAX_STREAMS);
         });
         if (!parsed) {
             return std::unexpected(parsed.error());
@@ -245,8 +274,8 @@ struct CliParseState {
         return {};
     }
     if (arg == "--duration") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
-            return parse_bounded_size(v, "--duration", 1, 60);
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
+            return parse_bounded_size(val, "--duration", MIN_DURATION_SECONDS, MAX_DURATION_SECONDS);
         });
         if (!parsed) {
             return std::unexpected(parsed.error());
@@ -269,8 +298,9 @@ struct CliParseState {
     });
 }
 
-[[nodiscard]] Result<void>
-parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std::size_t& idx, CliParseState& state) {
+[[nodiscard]] static auto
+parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std::size_t& idx, CliParseState& state)
+    -> Result<void> {
     if (arg == "-h" || arg == "--help") {
         return set_cli_mode(state, OutputMode::Help);
     }
@@ -301,11 +331,11 @@ parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std:
     return parse_cli_value_option(arg, args, idx, state);
 }
 
-Result<CliOptions> parse_cli(std::span<const std::string_view> args) {
+auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions> {
     CliParseState state{};
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const auto arg = args.subspan(i, 1).front();
-        if (const auto res = parse_cli_arg(arg, args, i, state); !res) {
+    for (std::size_t idx = 0; idx < args.size(); ++idx) {
+        const auto arg = args.subspan(idx, 1).front();
+        if (const auto res = parse_cli_arg(arg, args, idx, state); !res) {
             return std::unexpected(res.error());
         }
         if (state.m_stop) {
@@ -315,20 +345,20 @@ Result<CliOptions> parse_cli(std::span<const std::string_view> args) {
 
     if (state.m_options.m_quick) {
         if (!state.m_saw_pings) {
-            state.m_options.m_config.m_ping_count = 5;
+            state.m_options.m_config.m_ping_count = QUICK_PING_COUNT;
         }
         if (!state.m_saw_streams) {
-            state.m_options.m_config.m_stream_count = 2;
+            state.m_options.m_config.m_stream_count = QUICK_STREAM_COUNT;
         }
         if (!state.m_saw_duration) {
-            state.m_options.m_config.m_phase_duration = std::chrono::seconds{4};
+            state.m_options.m_config.m_phase_duration = std::chrono::seconds{QUICK_DURATION_SECONDS};
         }
     }
 
     return state.m_options;
 }
 
-Metadata parse_trace(std::string_view body) {
+auto parse_trace(std::string_view body) -> Metadata {
     Metadata meta{};
     if (body.size() > MAX_META_BYTES) {
         body = body.substr(0, MAX_META_BYTES);
@@ -336,12 +366,12 @@ Metadata parse_trace(std::string_view body) {
     for (auto line_range : body | std::views::split('\n')) {
         const auto raw_line = std::string_view{line_range.data(), line_range.size()};
         const auto line = trim(raw_line);
-        const auto eq = line.find('=');
-        if (eq == std::string_view::npos) {
+        const auto eq_pos = line.find('=');
+        if (eq_pos == std::string_view::npos) {
             continue;
         }
-        const auto key = trim(line.substr(0, eq));
-        const auto value = trim(line.substr(eq + 1)).substr(0, MAX_FIELD_BYTES);
+        const auto key = trim(line.substr(0, eq_pos));
+        const auto value = trim(line.substr(eq_pos + 1)).substr(0, MAX_FIELD_BYTES);
         if (key == "ip") {
             meta.m_ip = std::string{value};
         } else if (key == "colo") {
@@ -353,13 +383,13 @@ Metadata parse_trace(std::string_view body) {
     return meta;
 }
 
-Metadata parse_meta_json(std::string_view body) {
+auto parse_meta_json(std::string_view body) -> Metadata {
     if (body.size() > MAX_META_BYTES) {
         body = body.substr(0, MAX_META_BYTES);
     }
     Metadata meta{};
-    if (const auto ip = extract_json_string(body, JsonKey{"clientIp"})) {
-        meta.m_ip = *ip;
+    if (const auto ip_addr = extract_json_string(body, JsonKey{"clientIp"})) {
+        meta.m_ip = *ip_addr;
     }
     if (const auto isp = extract_json_string(body, JsonKey{"asOrganization"})) {
         meta.m_isp = *isp;
@@ -379,7 +409,7 @@ Metadata parse_meta_json(std::string_view body) {
     return meta;
 }
 
-Metadata merge_metadata(Metadata primary, const Metadata& fallback) {
+auto merge_metadata(Metadata primary, const Metadata& fallback) -> Metadata {
     primary.m_ip = std::string{take_non_empty(primary.m_ip, fallback.m_ip)};
     primary.m_isp = std::string{take_non_empty(primary.m_isp, fallback.m_isp)};
     primary.m_city = std::string{take_non_empty(primary.m_city, fallback.m_city)};
@@ -389,7 +419,7 @@ Metadata merge_metadata(Metadata primary, const Metadata& fallback) {
     return primary;
 }
 
-std::optional<double> parse_server_timing_ms(std::string_view header_line) {
+auto parse_server_timing_ms(std::string_view header_line) -> std::optional<double> {
     constexpr std::string_view MARKER = "cfRequestDuration";
     const auto start = header_line.find(MARKER);
     if (start == std::string_view::npos) {
@@ -399,7 +429,7 @@ std::optional<double> parse_server_timing_ms(std::string_view header_line) {
     if (dur_pos == std::string_view::npos) {
         return std::nullopt;
     }
-    auto value_part = header_line.substr(dur_pos + 4);
+    auto value_part = header_line.substr(dur_pos + DUR_TOKEN_LENGTH);
     const auto stop = value_part.find_first_of(",; \t\r\n");
     if (stop != std::string_view::npos) {
         value_part = value_part.substr(0, stop);
@@ -411,7 +441,7 @@ std::optional<double> parse_server_timing_ms(std::string_view header_line) {
     return *parsed;
 }
 
-std::string format_help(std::string_view program_name) {
+auto format_help(std::string_view program_name) -> std::string {
     return std::format("Usage: {0} [options]\n"
                        "\n"
                        "Internet speed test CLI & TUI written in functional C++23.\n"

@@ -1,35 +1,44 @@
-#pragma once
+#ifndef METRICS_HPP
+#define METRICS_HPP
 
 #include "domain.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace speedtest {
 
-[[nodiscard]] constexpr double compute_mbps(std::uint64_t bytes, double seconds) noexcept {
+inline constexpr double BITS_PER_BYTE = 8.0;
+inline constexpr double BITS_PER_MEGABIT = 1'000'000.0;
+
+[[nodiscard]] constexpr auto compute_mbps(std::uint64_t bytes, double seconds) noexcept -> double {
     if (seconds <= 0.0) {
         return 0.0;
     }
-    return (static_cast<double>(bytes) * 8.0) / (seconds * 1'000'000.0);
+    return (static_cast<double>(bytes) * BITS_PER_BYTE) / (seconds * BITS_PER_MEGABIT);
 }
 
-[[nodiscard]] std::optional<LatencyStats> compute_latency_stats(std::span<const double> rtts_ms,
-                                                                std::size_t sent_count);
+[[nodiscard]] auto compute_latency_stats(std::span<const double> rtts_ms, std::size_t sent_count)
+    -> std::optional<LatencyStats>;
 
-[[nodiscard]] TransferStats
-compute_transfer_stats(std::span<const TransferSample> samples, std::uint64_t total_bytes, double total_elapsed_s);
+[[nodiscard]] auto compute_transfer_stats(std::span<const TransferSample> samples,
+                                          std::uint64_t total_bytes,
+                                          double total_elapsed_s) -> TransferStats;
 
-[[nodiscard]] std::vector<double> resample_sparkline(std::span<const double> values, std::size_t width);
+[[nodiscard]] auto resample_sparkline(std::span<const double> values, std::size_t width) -> std::vector<double>;
 
-[[nodiscard]] std::string format_speed(double mbps);
-[[nodiscard]] std::string format_bytes(std::uint64_t bytes);
-[[nodiscard]] std::string format_location(const Metadata& meta);
-[[nodiscard]] std::string json_escape(std::string_view input);
-[[nodiscard]] std::string format_json_result(const TestResult& result);
-[[nodiscard]] std::string format_cli_summary(const TestResult& result, bool use_color);
+[[nodiscard]] auto format_speed(double mbps) -> std::string;
+[[nodiscard]] auto format_bytes(std::uint64_t bytes) -> std::string;
+[[nodiscard]] auto format_location(const Metadata& meta) -> std::string;
+[[nodiscard]] auto json_escape(std::string_view input) -> std::string;
+[[nodiscard]] auto format_json_result(const TestResult& result) -> std::string;
+[[nodiscard]] auto format_cli_summary(const TestResult& result, bool use_color) -> std::string;
 
 } // namespace speedtest
+
+#endif // METRICS_HPP

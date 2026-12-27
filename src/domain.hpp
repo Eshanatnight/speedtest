@@ -1,6 +1,8 @@
-#pragma once
+#ifndef DOMAIN_HPP
+#define DOMAIN_HPP
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -15,6 +17,16 @@ namespace speedtest {
 inline constexpr std::string_view VERSION = "0.1.0";
 inline constexpr std::string_view DEFAULT_ENDPOINT = "https://speed.cloudflare.com";
 inline constexpr std::size_t MAX_HISTORY_SAMPLES = 240;
+inline constexpr std::size_t DEFAULT_PING_COUNT = 10;
+inline constexpr std::size_t DEFAULT_STREAM_COUNT = 4;
+inline constexpr std::size_t DEFAULT_PHASE_DURATION_SECONDS = 8;
+inline constexpr std::size_t BYTES_PER_KIB = 1024UZ;
+inline constexpr std::size_t BYTES_PER_MIB = BYTES_PER_KIB * BYTES_PER_KIB;
+inline constexpr std::size_t DEFAULT_UPLOAD_CHUNK_MIB = 8UZ;
+inline constexpr std::size_t DEFAULT_DOWNLOAD_CHUNK_MIB = 50UZ;
+inline constexpr std::size_t DEFAULT_CONNECT_TIMEOUT_SECONDS = 10;
+inline constexpr std::size_t DEFAULT_TERMINAL_COLS = 80;
+inline constexpr std::size_t DEFAULT_TERMINAL_ROWS = 24;
 
 template <class... Ts> struct Overloaded : Ts... {
     using Ts::operator()...;
@@ -51,12 +63,12 @@ enum class ColorPolicy : std::uint8_t {
 
 struct SpeedTestConfig {
     std::string m_endpoint{DEFAULT_ENDPOINT};
-    std::size_t m_ping_count = 10;
-    std::size_t m_stream_count = 4;
-    std::chrono::seconds m_phase_duration{8};
-    std::size_t m_upload_chunk_bytes = 8UZ * 1024UZ * 1024UZ;
-    std::size_t m_download_chunk_bytes = 50UZ * 1024UZ * 1024UZ;
-    std::size_t m_connect_timeout_s = 10;
+    std::size_t m_ping_count = DEFAULT_PING_COUNT;
+    std::size_t m_stream_count = DEFAULT_STREAM_COUNT;
+    std::chrono::seconds m_phase_duration{DEFAULT_PHASE_DURATION_SECONDS};
+    std::size_t m_upload_chunk_bytes = DEFAULT_UPLOAD_CHUNK_MIB * BYTES_PER_MIB;
+    std::size_t m_download_chunk_bytes = DEFAULT_DOWNLOAD_CHUNK_MIB * BYTES_PER_MIB;
+    std::size_t m_connect_timeout_s = DEFAULT_CONNECT_TIMEOUT_SECONDS;
 };
 
 struct CliOptions {
@@ -67,10 +79,10 @@ struct CliOptions {
 };
 
 struct TerminalSize {
-    std::size_t m_cols = 80;
-    std::size_t m_rows = 24;
+    std::size_t m_cols = DEFAULT_TERMINAL_COLS;
+    std::size_t m_rows = DEFAULT_TERMINAL_ROWS;
 
-    friend constexpr bool operator==(const TerminalSize&, const TerminalSize&) noexcept = default;
+    friend constexpr auto operator==(const TerminalSize&, const TerminalSize&) noexcept -> bool = default;
 };
 
 struct Metadata {
@@ -220,7 +232,7 @@ struct Model {
     std::optional<AppError> m_error{};
 };
 
-[[nodiscard]] constexpr std::string_view phase_label(Phase phase) noexcept {
+[[nodiscard]] constexpr auto phase_label(Phase phase) noexcept -> std::string_view {
     switch (phase) {
         case Phase::Idle: return "Ready";
         case Phase::Metadata: return "Discovering server";
@@ -235,3 +247,5 @@ struct Model {
 }
 
 } // namespace speedtest
+
+#endif // DOMAIN_HPP
