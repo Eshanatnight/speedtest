@@ -229,6 +229,14 @@ TEST_CASE("Elm update transitions model deterministically", "[state]") {
     CHECK(m.m_download_samples.empty());
     CHECK(m.m_ping_samples_ms.empty());
 
+    CHECK(m.m_graph_mode == GraphMode::Split);
+    m = update(std::move(m), ToggleGraphModeMsg{});
+    CHECK(m.m_graph_mode == GraphMode::Overlay);
+    m = update(std::move(m), RestartRequestedMsg{});
+    CHECK(m.m_graph_mode == GraphMode::Overlay);
+    m = update(std::move(m), ToggleGraphModeMsg{});
+    CHECK(m.m_graph_mode == GraphMode::Split);
+
     m = update(std::move(m), TestFailedMsg{.m_error = {.m_kind = ErrorKind::Network, .m_message = "offline"}});
     CHECK(m.m_phase == Phase::Failed);
     CHECK(m.m_error.has_value());
@@ -237,17 +245,113 @@ TEST_CASE("Elm update transitions model deterministically", "[state]") {
     CHECK(m.m_should_quit);
 }
 
+TEST_CASE("chart scale, gauge ratio, histogram, and quality helpers", "[metrics]") {
+    CHECK(nice_axis_max(0.0) == Approx(1.0));
+    CHECK(nice_axis_max(-5.0) == Approx(1.0));
+    CHECK(nice_axis_max(std::nan("")) == Approx(1.0));
+    CHECK(nice_axis_max(0.4) == Approx(0.4));
+    CHECK(nice_axis_max(0.41) == Approx(0.5));
+    CHECK(nice_axis_max(24.75) == Approx(25.0));
+    CHECK(nice_axis_max(72.0) == Approx(75.0));
+    CHECK(nice_axis_max(180.0) == Approx(200.0));
+    CHECK(nice_axis_max(230.0) == Approx(250.0));
+    CHECK(nice_axis_max(310.0) == Approx(400.0));
+
+    CHECK(dial_ceiling_mbps(80.0) == Approx(1000.0));
+    CHECK(dial_ceiling_mbps(1500.0) == Approx(2500.0));
+    CHECK(dial_ceiling_mbps(4200.0) == Approx(5000.0));
+    CHECK(dial_ceiling_mbps(8500.0) == Approx(10000.0));
+    CHECK(dial_ceiling_mbps(14000.0) == Approx(15000.0));
+    CHECK(dial_ceiling_mbps(16000.0) == Approx(20000.0));
+
+    CHECK(speed_gauge_ratio(0.0) == Approx(0.0));
+    CHECK(speed_gauge_ratio(-10.0) == Approx(0.0));
+    CHECK(speed_gauge_ratio(1000.0, 1000.0) == Approx(1.0));
+    CHECK(speed_gauge_ratio(5000.0, 1000.0) == Approx(1.0));
+    CHECK(speed_gauge_ratio(10.0) < speed_gauge_ratio(100.0));
+    CHECK(speed_gauge_ratio(100.0) < speed_gauge_ratio(500.0));
+
+    CHECK(format_axis_speed(0.0) == "0");
+    CHECK(format_axis_speed(0.5) == "500K");
+    CHECK(format_axis_speed(2.5) == "2.5");
+    CHECK(format_axis_speed(5.0) == "5");
+    CHECK(format_axis_speed(100.0) == "100");
+    CHECK(format_axis_speed(1000.0) == "1G");
+    CHECK(format_axis_speed(2500.0) == "2.5G");
+    CHECK(format_axis_ms(0.0) == "0");
+    CHECK(format_axis_ms(2.5) == "2.5");
+    CHECK(format_axis_ms(5.0) == "5");
+    CHECK(format_axis_ms(25.0) == "25");
+
+    CHECK(compute_histogram({}, 5, 0.0, 10.0) == std::vector<std::size_t>{0, 0, 0, 0, 0});
+    CHECK(compute_histogram(std::vector<double>{10.0, 12.0, 15.0, 20.0}, 0, 10.0, 20.0).empty());
+    const auto flat = compute_histogram(std::vector<double>{15.0, 15.0}, 4, 15.0, 15.0);
+    CHECK(flat == std::vector<std::size_t>{0, 0, 2, 0});
+    const auto hist = compute_histogram(std::vector<double>{10.0, 11.0, 19.0, 20.0, std::nan("")}, 4, 10.0, 20.0);
+    CHECK(hist == std::vector<std::size_t>{2, 0, 0, 2});
+
+    const LatencyStats great_lat{
+        .m_min_ms = 8.0,
+        .m_avg_ms = 10.0,
+        .m_median_ms = 10.0,
+        .m_p95_ms = 12.0,
+        .m_max_ms = 13.0,
+        .m_jitter_ms = 1.0,
+        .m_sent = 10,
+        .m_received = 10,
+        .m_packet_loss_pct = 0.0,
+    };
+    const TransferStats fast_dl{.m_mbps = 400.0, .m_peak_mbps = 450.0, .m_bytes = 200'000'000, .m_elapsed_s = 4.0};
+    const TransferStats fast_ul{.m_mbps = 180.0, .m_peak_mbps = 200.0, .m_bytes = 90'000'000, .m_elapsed_s = 4.0};
+    CHECK_FALSE(compute_quality_rating(std::nullopt, fast_dl, fast_ul).has_value());
+    CHECK_FALSE(compute_quality_rating(great_lat, std::nullopt, fast_ul).has_value());
+    const auto ap = compute_quality_rating(great_lat, fast_dl, fast_ul);
+    REQUIRE(ap.has_value());
+    CHECK(ap->m_grade == "A+");
+
+    const LatencyStats poor_lat{
+        .m_min_ms = 150.0,
+        .m_avg_ms = 220.0,
+        .m_median_ms = 210.0,
+        .m_p95_ms = 320.0,
+        .m_max_ms = 350.0,
+        .m_jitter_ms = 40.0,
+        .m_sent = 10,
+        .m_received = 8,
+        .m_packet_loss_pct = 20.0,
+    };
+    const TransferStats slow_dl{.m_mbps = 3.0, .m_peak_mbps = 4.0, .m_bytes = 1'500'000, .m_elapsed_s = 4.0};
+    const TransferStats slow_ul{.m_mbps = 1.0, .m_peak_mbps = 1.5, .m_bytes = 500'000, .m_elapsed_s = 4.0};
+    const auto grade_d = compute_quality_rating(poor_lat, slow_dl, slow_ul);
+    REQUIRE(grade_d.has_value());
+    CHECK(grade_d->m_grade == "D");
+}
+
 TEST_CASE("FTXUI render_tui outputs expected sections and error banner", "[view]") {
     auto m = initial_model(SpeedTestConfig{}, TerminalSize{.m_cols = 96, .m_rows = 30}, false);
     m = update(std::move(m),
                MetadataReceivedMsg{.m_metadata = make_metadata("203.0.113.9", "FastNet", "Delhi", "", "IN", "DEL")});
-    m = update(std::move(m), PingSampledMsg{.m_rtt_ms = 11.5, .m_sequence = 1, .m_total = 10});
+    for (int i = 0; i < 6; ++i) {
+        m = update(std::move(m), PingSampledMsg{
+                                     .m_rtt_ms = 10.0 + static_cast<double>(i) * 2.5,
+                                     .m_sequence = static_cast<std::size_t>(i + 1),
+                                     .m_total = 6,
+                                 });
+    }
     m = update(std::move(m), DownloadProgressedMsg{
                                  .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 12'000'000, .m_mbps = 96.0},
+                                 .m_progress = 0.25,
+                             });
+    m = update(std::move(m), DownloadProgressedMsg{
+                                 .m_sample = {.m_elapsed_s = 4.0, .m_bytes = 60'000'000, .m_mbps = 140.0},
                                  .m_progress = 0.5,
                              });
     m = update(std::move(m), UploadProgressedMsg{
                                  .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 5'000'000, .m_mbps = 40.0},
+                                 .m_progress = 0.25,
+                             });
+    m = update(std::move(m), UploadProgressedMsg{
+                                 .m_sample = {.m_elapsed_s = 4.0, .m_bytes = 28'000'000, .m_mbps = 62.0},
                                  .m_progress = 0.5,
                              });
     m = update(std::move(m), TestFailedMsg{.m_error = {.m_kind = ErrorKind::Network, .m_message = "sample error"}});
@@ -257,13 +361,59 @@ TEST_CASE("FTXUI render_tui outputs expected sections and error banner", "[view]
     ftxui::Render(screen, doc);
     const std::string output = screen.ToString();
 
+    const auto has_ansi_color = [](std::string_view s) {
+        std::size_t pos = 0;
+        while ((pos = s.find("\x1b[", pos)) != std::string_view::npos) {
+            const std::size_t code_pos = pos + 2;
+            if (code_pos < s.size()) {
+                const char ch = s[code_pos];
+                if (ch == '3' || ch == '4' || ch == '9') {
+                    return true;
+                }
+            }
+            pos = code_pos;
+        }
+        return false;
+    };
+
     INFO(output);
     CHECK(output.contains("speedtest"));
     CHECK(output.contains("FastNet"));
+    CHECK(output.contains("CONNECTION"));
     CHECK(output.contains("LATENCY"));
+    CHECK(output.contains("DISTRIBUTION"));
     CHECK(output.contains("DOWNLOAD"));
     CHECK(output.contains("UPLOAD"));
+    CHECK(output.contains("Grade"));
+    CHECK(output.contains("Split"));
     CHECK(output.contains("sample error"));
+    CHECK_FALSE(has_ansi_color(output));
+
+    m = update(std::move(m), ToggleGraphModeMsg{});
+    auto overlay_doc = render_tui(m);
+    auto overlay_screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(80), ftxui::Dimension::Fixed(24));
+    ftxui::Render(overlay_screen, overlay_doc);
+    const std::string overlay_output = overlay_screen.ToString();
+    INFO(overlay_output);
+    CHECK(overlay_output.contains("THROUGHPUT"));
+    CHECK(overlay_output.contains("Overlay"));
+    CHECK_FALSE(has_ansi_color(overlay_output));
+
+    auto wide_screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(34));
+    ftxui::Render(wide_screen, overlay_doc);
+    const std::string wide_output = wide_screen.ToString();
+    CHECK(wide_output.contains("THROUGHPUT"));
+    CHECK(wide_output.contains("DISTRIBUTION"));
+    CHECK_FALSE(has_ansi_color(wide_output));
+
+    auto idle = initial_model(SpeedTestConfig{}, TerminalSize{.m_cols = 80, .m_rows = 24}, false);
+    auto idle_doc = render_tui(idle);
+    auto idle_screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(80), ftxui::Dimension::Fixed(24));
+    ftxui::Render(idle_screen, idle_doc);
+    const std::string idle_output = idle_screen.ToString();
+    CHECK(idle_output.contains("awaiting download samples"));
+    CHECK(idle_output.contains("awaiting latency probes"));
+    CHECK(idle_output.contains("no latency stats yet"));
 
     m.m_phase = Phase::Download;
     CHECK(render_cli_progress(m).contains("Download"));

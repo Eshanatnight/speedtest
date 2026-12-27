@@ -8,7 +8,7 @@ All C++ library dependencies are fetched automatically via CMake `FetchContent`.
 
 - **Three output modes**:
   - **CLI** (default) — live progress spinner/bar on `stderr` and a formatted summary on `stdout`
-  - **TUI** (`--tui` / `-t`) — live **FTXUI** fullscreen dashboard (fits cleanly in `80×24` terminals) with phase stepper, progress gauge, and real-time latency/download/upload graphs
+  - **TUI** (`--tui` / `-t`) — live **FTXUI** fullscreen dashboard (fits cleanly in `80×24` terminals and scales upward) with gradient phase stepper/progress bar, semicircular Braille speedometer dials, live Braille area/overlay throughput charts, latency probe graph, RTT box-whisker & histogram distribution card, and connection quality grade
   - **JSON** (`--json`) — machine-readable results on `stdout`
 - **Multi-stream HTTPS transfers** using `libcurl` (`curl_multi`) with configurable stream count and phase duration
 - **Latency analytics** — min, avg, median, p95, max, jitter (mean absolute consecutive delta), and packet loss using persistent keep-alive probes with `Server-Timing` (`cfRequestDuration`) subtraction
@@ -104,6 +104,7 @@ clang-tidy -p build/debug \
 | Key | Action |
 |---|---|
 | `r` / `R` / `Enter` | Cancel current run (if active) and rerun |
+| `g` / `G` / `Tab` | Toggle throughput chart between Split and Overlay views |
 | `q` / `Q` / `Esc` | Quit cleanly |
 
 ### Example JSON Output

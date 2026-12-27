@@ -15,6 +15,12 @@ namespace speedtest {
 
 inline constexpr double BITS_PER_BYTE = 8.0;
 inline constexpr double BITS_PER_MEGABIT = 1'000'000.0;
+inline constexpr double DEFAULT_DIAL_CEILING_MBPS = 1000.0;
+
+struct QualityRating {
+    std::string_view m_grade;
+    std::string_view m_label;
+};
 
 [[nodiscard]] constexpr auto compute_mbps(std::uint64_t bytes, double seconds) noexcept -> double {
     if (seconds <= 0.0) {
@@ -32,7 +38,20 @@ inline constexpr double BITS_PER_MEGABIT = 1'000'000.0;
 
 [[nodiscard]] auto resample_sparkline(std::span<const double> values, std::size_t width) -> std::vector<double>;
 
+[[nodiscard]] auto nice_axis_max(double value) noexcept -> double;
+[[nodiscard]] auto dial_ceiling_mbps(double peak_mbps) noexcept -> double;
+[[nodiscard]] auto speed_gauge_ratio(double mbps) noexcept -> double;
+[[nodiscard]] auto speed_gauge_ratio(double mbps, double ceiling_mbps) noexcept -> double;
+[[nodiscard]] auto compute_histogram(std::span<const double> values, std::size_t bins, double min_val, double max_val)
+    -> std::vector<std::size_t>;
+[[nodiscard]] auto compute_quality_rating(const std::optional<LatencyStats>& latency,
+                                          const std::optional<TransferStats>& download,
+                                          const std::optional<TransferStats>& upload) noexcept
+    -> std::optional<QualityRating>;
+
 [[nodiscard]] auto format_speed(double mbps) -> std::string;
+[[nodiscard]] auto format_axis_speed(double mbps) -> std::string;
+[[nodiscard]] auto format_axis_ms(double millis) -> std::string;
 [[nodiscard]] auto format_bytes(std::uint64_t bytes) -> std::string;
 [[nodiscard]] auto format_location(const Metadata& meta) -> std::string;
 [[nodiscard]] auto json_escape(std::string_view input) -> std::string;
