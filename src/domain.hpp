@@ -56,8 +56,8 @@ struct SpeedTestConfig {
     std::size_t m_ping_count = 10;
     std::size_t m_stream_count = 4;
     std::chrono::seconds m_phase_duration{8};
-    std::size_t m_upload_chunk_bytes = 8uz * 1024uz * 1024uz;
-    std::size_t m_download_chunk_bytes = 50uz * 1024uz * 1024uz;
+    std::size_t m_upload_chunk_bytes = 8UZ * 1024UZ * 1024UZ;
+    std::size_t m_download_chunk_bytes = 50UZ * 1024UZ * 1024UZ;
     std::size_t m_connect_timeout_s = 10;
 };
 

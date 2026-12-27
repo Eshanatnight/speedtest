@@ -20,7 +20,7 @@ namespace {
     const auto lo = static_cast<std::size_t>(std::floor(pos));
     const auto hi = std::min(lo + 1, sorted.size() - 1);
     const double frac = pos - static_cast<double>(lo);
-    return std::lerp(sorted[lo], sorted[hi], frac);
+    return std::lerp(sorted.subspan(lo, 1).front(), sorted.subspan(hi, 1).front(), frac);
 }
 
 } // namespace
@@ -47,7 +47,7 @@ std::optional<LatencyStats> compute_latency_stats(
         : std::ranges::fold_left(
               std::views::iota(std::size_t{1}, received)
                   | std::views::transform([&valid](std::size_t i) {
-                        return std::abs(valid[i] - valid[i - 1]);
+                        return std::abs(valid.at(i) - valid.at(i - 1));
                     }),
               0.0,
               std::plus<>{})
@@ -155,7 +155,7 @@ std::string format_bytes(std::uint64_t bytes) {
     constexpr double KIB = 1024.0;
     constexpr double MIB = KIB * 1024.0;
     constexpr double GIB = MIB * 1024.0;
-    const double d = static_cast<double>(bytes);
+    const auto d = static_cast<double>(bytes);
     if (d >= GIB) {
         return std::format("{:.2f} GiB", d / GIB);
     }
@@ -202,7 +202,7 @@ std::string json_escape(std::string_view input) {
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
             default:
-                if (uch < 0x20u) {
+                if (uch < 0x20U) {
                     out += std::format("\\u{:04x}", static_cast<unsigned int>(uch));
                 } else {
                     out.push_back(ch);
@@ -235,7 +235,7 @@ std::string format_json_result(const TestResult& result) {
         return stats
             .transform([](const TransferStats& s) {
                 return std::format(
-                    "{{\"mbps\":{:.2f},\"peak_mbps\":{:.2f},\"bytes\":{},\"elapsed_s\":{:.2f}}}",
+                    R"({{"mbps":{:.2f},"peak_mbps":{:.2f},"bytes":{},"elapsed_s":{:.2f}}})",
                     s.m_mbps,
                     s.m_peak_mbps,
                     s.m_bytes,

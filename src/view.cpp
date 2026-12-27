@@ -20,7 +20,7 @@ namespace speedtest {
 namespace {
 
 constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
-    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",};
 
 [[nodiscard]] constexpr bool is_running(Phase phase) noexcept {
     return phase == Phase::Metadata || phase == Phase::Ping || phase == Phase::Download || phase == Phase::Upload;
@@ -48,15 +48,15 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
             const double frac = m.m_pings_total == 0
                 ? 0.0
                 : static_cast<double>(m.m_pings_sent) / static_cast<double>(m.m_pings_total);
-            return 0.08 + std::clamp(frac, 0.0, 1.0) * 0.14;
+            return 0.08 + (std::clamp(frac, 0.0, 1.0) * 0.14);
         }
-        case Phase::Download: return 0.22 + std::clamp(m.m_download_progress, 0.0, 1.0) * 0.39;
-        case Phase::Upload: return 0.61 + std::clamp(m.m_upload_progress, 0.0, 1.0) * 0.39;
+        case Phase::Download: return 0.22 + (std::clamp(m.m_download_progress, 0.0, 1.0) * 0.39);
+        case Phase::Upload: return 0.61 + (std::clamp(m.m_upload_progress, 0.0, 1.0) * 0.39);
         case Phase::Complete: return 1.0;
         case Phase::Failed:
         case Phase::Cancelled:
             return std::clamp(
-                0.22 + m.m_download_progress * 0.39 + m.m_upload_progress * 0.39,
+                0.22 + (m.m_download_progress * 0.39) + (m.m_upload_progress * 0.39),
                 0.0,
                 1.0);
     }
@@ -92,18 +92,20 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
         }
         const auto w = static_cast<std::size_t>(width);
         if (data.empty()) {
-            return std::vector<int>(w, 0);
+            std::vector<int> zeros(w, 0);
+            return zeros;
         }
         const auto binned = resample_sparkline(data, w);
         const auto max_it = std::ranges::max_element(binned);
         const double peak = max_it != binned.end() ? *max_it : 0.0;
         if (peak <= 0.0) {
-            return std::vector<int>(w, 0);
+            std::vector<int> zeros(w, 0);
+            return zeros;
         }
 
         std::vector<int> out;
         out.reserve(w);
-        const double scale = static_cast<double>(height - 1);
+        const auto scale = static_cast<double>(height - 1);
         for (double val : binned) {
             const double norm = std::clamp(val / peak, 0.0, 1.0);
             out.push_back(static_cast<int>(std::llround(norm * scale)));
@@ -122,15 +124,16 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
         {3, "Download"},
         {4, "Upload"},
         {5, "Done"},
-    }};
+    },};
 
     const int current = phase_rank(phase);
     ftxui::Elements items;
-    for (std::size_t i = 0; i < STEPS.size(); ++i) {
-        const auto [rank, label] = STEPS[i];
-        if (i > 0) {
+    bool first = true;
+    for (const auto [rank, label] : STEPS) {
+        if (!first) {
             items.push_back(ftxui::text("  ›  ") | ftxui::dim);
         }
+        first = false;
         if (current > rank || current == 5) {
             items.push_back(
                 colored_text(std::format("● {}", label), ftxui::Color::GreenLight, use_color));
@@ -241,6 +244,17 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
     });
 }
 
+[[nodiscard]] std::string_view status_icon(const Model& model) {
+    if (is_running(model.m_phase)) {
+        return SPINNER_FRAMES.at(model.m_frame % SPINNER_FRAMES.size());
+    }
+    switch (model.m_phase) {
+        case Phase::Complete: return "✓";
+        case Phase::Failed: return "✗";
+        default: return "•";
+    }
+}
+
 } // namespace
 
 ftxui::Element render_tui(const Model& model) {
@@ -248,9 +262,7 @@ ftxui::Element render_tui(const Model& model) {
 
     const bool use_color = model.m_use_color;
     const Color status_color = status_color_for(model.m_phase);
-    const std::string_view spinner = is_running(model.m_phase)
-        ? SPINNER_FRAMES[model.m_frame % SPINNER_FRAMES.size()]
-        : (model.m_phase == Phase::Complete ? "✓" : (model.m_phase == Phase::Failed ? "✗" : "•"));
+    const std::string_view spinner = status_icon(model);
 
     const double prog = overall_progress(model);
 
@@ -347,7 +359,7 @@ std::string render_cli_progress(const Model& model) {
     const std::string_view yellow = model.m_use_color ? "\x1b[33m" : "";
     const std::string_view green = model.m_use_color ? "\x1b[32m" : "";
     const std::string_view magenta = model.m_use_color ? "\x1b[35m" : "";
-    const auto spin = SPINNER_FRAMES[model.m_frame % SPINNER_FRAMES.size()];
+    const auto spin = SPINNER_FRAMES.at(model.m_frame % SPINNER_FRAMES.size());
 
     const auto make_bar = [](double ratio, std::size_t width) {
         const double clamped = std::clamp(std::isfinite(ratio) ? ratio : 0.0, 0.0, 1.0);

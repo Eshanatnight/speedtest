@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <print>
 #include <thread>
@@ -101,6 +102,55 @@ void write_all(int fd, std::string_view data) noexcept {
     return 0;
 }
 
+void execute_worker(
+    const SpeedTestConfig& cfg,
+    const std::stop_token& st,
+    const EmitFn& post_msg) noexcept {
+    try {
+        const auto res = run_speedtest(cfg, post_msg, st);
+        if (!res) {
+            if (res.error().m_kind == ErrorKind::Cancelled || st.stop_requested()) {
+                post_msg(TestCancelledMsg{});
+            } else {
+                post_msg(TestFailedMsg{.m_error = res.error()});
+            }
+        }
+    } catch (const std::exception& ex) {
+        try {
+            post_msg(TestFailedMsg{.m_error = AppError{.m_kind = ErrorKind::Internal, .m_message = ex.what()}});
+        } catch (...) {
+            write_all(STDERR_FILENO, "speedtest worker failed to report exception\n");
+        }
+    } catch (...) {
+        write_all(STDERR_FILENO, "speedtest worker terminated by unknown exception\n");
+    }
+}
+
+[[nodiscard]] bool handle_tui_event(
+    const ftxui::Event& event,
+    Model& model,
+    ftxui::ScreenInteractive& screen,
+    const std::function<void()>& start_worker) {
+    if (event == ftxui::Event::Character('q') ||
+        event == ftxui::Event::Character('Q') ||
+        event == ftxui::Event::Escape) {
+        model = update(std::move(model), QuitRequestedMsg{});
+        screen.Exit();
+        return true;
+    }
+    if (event == ftxui::Event::Character('r') ||
+        event == ftxui::Event::Character('R') ||
+        event == ftxui::Event::Return) {
+        model = update(std::move(model), RestartRequestedMsg{});
+        if (model.m_should_restart) {
+            model.m_should_restart = false;
+            start_worker();
+        }
+        return true;
+    }
+    return false;
+}
+
 [[nodiscard]] Result<int> run_tui(const CliOptions& options) {
     if (!is_tty_stdin() || !is_tty_stdout()) {
         return std::unexpected(AppError{
@@ -119,7 +169,7 @@ void write_all(int fd, std::string_view data) noexcept {
     std::atomic<bool> animating{true};
 
     std::jthread worker{};
-    const auto start_worker = [&]() {
+    const auto start_worker = [&] {
         if (worker.joinable()) {
             worker.request_stop();
             worker.join();
@@ -128,10 +178,10 @@ void write_all(int fd, std::string_view data) noexcept {
         active_run_id.store(this_run_id, std::memory_order_relaxed);
         animating.store(true, std::memory_order_relaxed);
 
-        const SpeedTestConfig cfg = model.m_config;
-        worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id, &animating](std::stop_token st) {
+        const auto cfg = std::make_shared<const SpeedTestConfig>(model.m_config);
+        worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id, &animating](const std::stop_token& st) {
             const auto post_msg = [&](Msg msg) {
-                screen.Post([&model, &active_run_id, &animating, this_run_id, m = std::move(msg)]() mutable {
+                screen.Post([&model, &active_run_id, &animating, this_run_id, m = std::move(msg)] mutable {
                     if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
                         return;
                     }
@@ -139,18 +189,7 @@ void write_all(int fd, std::string_view data) noexcept {
                     animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
                 });
             };
-            try {
-                const auto res = run_speedtest(cfg, post_msg, st);
-                if (!res) {
-                    if (res.error().m_kind == ErrorKind::Cancelled || st.stop_requested()) {
-                        post_msg(TestCancelledMsg{});
-                    } else {
-                        post_msg(TestFailedMsg{.m_error = res.error()});
-                    }
-                }
-            } catch (const std::exception& ex) {
-                post_msg(TestFailedMsg{.m_error = AppError{.m_kind = ErrorKind::Internal, .m_message = ex.what()}});
-            }
+            execute_worker(*cfg, st, post_msg);
         }};
     };
 
@@ -159,7 +198,7 @@ void write_all(int fd, std::string_view data) noexcept {
     // Drives smooth spinner animation without busy-waiting when idle.
     std::mutex ticker_mutex{};
     std::condition_variable_any ticker_cv{};
-    std::jthread ticker{[&](std::stop_token st) {
+    std::jthread ticker{[&](const std::stop_token& st) {
         std::size_t frame = 0;
         std::unique_lock lock{ticker_mutex};
         while (!st.stop_requested()) {
@@ -169,33 +208,16 @@ void write_all(int fd, std::string_view data) noexcept {
             }
             if (animating.load(std::memory_order_relaxed)) {
                 const std::size_t next_frame = ++frame;
-                screen.Post([&model, next_frame]() {
+                screen.Post([&model, next_frame] {
                     model = update(std::move(model), TickMsg{.m_frame = next_frame});
                 });
             }
         }
     }};
 
-    auto renderer = ftxui::Renderer([&model]() { return render_tui(model); });
+    auto renderer = ftxui::Renderer([&model] { return render_tui(model); });
     auto app_component = ftxui::CatchEvent(renderer, [&](const ftxui::Event& event) {
-        if (event == ftxui::Event::Character('q') ||
-            event == ftxui::Event::Character('Q') ||
-            event == ftxui::Event::Escape) {
-            model = update(std::move(model), QuitRequestedMsg{});
-            screen.Exit();
-            return true;
-        }
-        if (event == ftxui::Event::Character('r') ||
-            event == ftxui::Event::Character('R') ||
-            event == ftxui::Event::Return) {
-            model = update(std::move(model), RestartRequestedMsg{});
-            if (model.m_should_restart) {
-                model.m_should_restart = false;
-                start_worker();
-            }
-            return true;
-        }
-        return false;
+        return handle_tui_event(event, model, screen, start_worker);
     });
 
     screen.Loop(app_component);

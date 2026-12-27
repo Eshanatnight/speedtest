@@ -9,9 +9,9 @@
 namespace speedtest {
 namespace {
 
-constexpr std::size_t MAX_META_BYTES = 64uz * 1024uz;
-constexpr std::size_t MAX_URL_BYTES = 2048uz;
-constexpr std::size_t MAX_FIELD_BYTES = 256uz;
+constexpr std::size_t MAX_META_BYTES = 64UZ * 1024UZ;
+constexpr std::size_t MAX_URL_BYTES = 2048UZ;
+constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
 
 [[nodiscard]] std::string_view trim(std::string_view sv) noexcept {
     while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
@@ -58,68 +58,79 @@ constexpr std::size_t MAX_FIELD_BYTES = 256uz;
         });
     }
     ++idx;
-    return args[idx];
+    return args.subspan(idx, 1).front();
 }
 
 [[nodiscard]] bool has_control_or_space(std::string_view sv) noexcept {
     return std::ranges::any_of(sv, [](char ch) {
         const auto uch = static_cast<unsigned char>(ch);
-        return uch <= 0x20u || uch == 0x7fu;
+        return uch <= 0x20U || uch == 0x7fU;
     });
 }
 
-[[nodiscard]] std::optional<std::string> extract_json_string(std::string_view json, std::string_view key) {
-    const std::string needle = std::format("\"{}\"", key);
-    std::size_t pos = 0;
-    while (pos < json.size()) {
-        pos = json.find(needle, pos);
+struct JsonKey {
+    std::string_view m_name;
+};
+
+void skip_json_ws(std::string_view& rest) noexcept {
+    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t' || rest.front() == '\r' || rest.front() == '\n')) {
+        rest.remove_prefix(1);
+    }
+}
+
+[[nodiscard]] std::optional<std::string> read_json_string_body(std::string_view& rest) {
+    std::string out;
+    out.reserve(32);
+    while (!rest.empty() && out.size() < MAX_FIELD_BYTES) {
+        const char ch = rest.front();
+        rest.remove_prefix(1);
+        if (ch == '"') {
+            return out;
+        }
+        if (ch == '\\') {
+            if (rest.empty()) {
+                return std::nullopt;
+            }
+            const char esc = rest.front();
+            rest.remove_prefix(1);
+            switch (esc) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/': out.push_back('/'); break;
+                case 'b': out.push_back('\b'); break;
+                case 'f': out.push_back('\f'); break;
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                default: out.push_back(esc); break;
+            }
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<std::string> extract_json_string(std::string_view json, JsonKey key) {
+    const std::string needle = std::format("\"{}\"", key.m_name);
+    std::string_view rest = json;
+    while (!rest.empty()) {
+        const auto pos = rest.find(needle);
         if (pos == std::string_view::npos) {
             return std::nullopt;
         }
-        pos += needle.size();
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
-            ++pos;
-        }
-        if (pos >= json.size() || json[pos] != ':') {
+        rest.remove_prefix(pos + needle.size());
+        skip_json_ws(rest);
+        if (rest.empty() || rest.front() != ':') {
             continue;
         }
-        ++pos;
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
-            ++pos;
-        }
-        if (pos >= json.size() || json[pos] != '"') {
+        rest.remove_prefix(1);
+        skip_json_ws(rest);
+        if (rest.empty() || rest.front() != '"') {
             return std::nullopt;
         }
-        ++pos;
-
-        std::string out;
-        out.reserve(32);
-        while (pos < json.size() && out.size() < MAX_FIELD_BYTES) {
-            const char ch = json[pos++];
-            if (ch == '"') {
-                return out;
-            }
-            if (ch == '\\') {
-                if (pos >= json.size()) {
-                    return std::nullopt;
-                }
-                const char esc = json[pos++];
-                switch (esc) {
-                    case '"': out.push_back('"'); break;
-                    case '\\': out.push_back('\\'); break;
-                    case '/': out.push_back('/'); break;
-                    case 'b': out.push_back('\b'); break;
-                    case 'f': out.push_back('\f'); break;
-                    case 'n': out.push_back('\n'); break;
-                    case 'r': out.push_back('\r'); break;
-                    case 't': out.push_back('\t'); break;
-                    default: out.push_back(esc); break;
-                }
-            } else {
-                out.push_back(ch);
-            }
-        }
-        return std::nullopt;
+        rest.remove_prefix(1);
+        return read_json_string_body(rest);
     }
     return std::nullopt;
 }
@@ -184,109 +195,144 @@ Result<std::string> validate_endpoint(std::string_view raw_url) {
     return normalized;
 }
 
-Result<CliOptions> parse_cli(std::span<const std::string_view> args) {
-    CliOptions options{};
-    bool saw_mode = false;
-    bool saw_pings = false;
-    bool saw_streams = false;
-    bool saw_duration = false;
+struct CliParseState {
+    CliOptions m_options;
+    bool m_saw_mode = false;
+    bool m_saw_pings = false;
+    bool m_saw_streams = false;
+    bool m_saw_duration = false;
+    bool m_stop = false;
+};
 
-    const auto set_mode = [&](OutputMode mode) -> Result<void> {
-        if (mode == OutputMode::Help || mode == OutputMode::Version) {
-            options.m_mode = mode;
-            return {};
-        }
-        if (saw_mode && options.m_mode != mode) {
-            return std::unexpected(AppError{
-                .m_kind = ErrorKind::InvalidArgument,
-                .m_message = "Options --cli, --tui, and --json are mutually exclusive",
-            });
-        }
-        options.m_mode = mode;
-        saw_mode = true;
+[[nodiscard]] Result<void> set_cli_mode(CliParseState& state, OutputMode mode) {
+    if (mode == OutputMode::Help || mode == OutputMode::Version) {
+        state.m_options.m_mode = mode;
+        state.m_stop = true;
         return {};
-    };
+    }
+    if (state.m_saw_mode && state.m_options.m_mode != mode) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message = "Options --cli, --tui, and --json are mutually exclusive",
+        });
+    }
+    state.m_options.m_mode = mode;
+    state.m_saw_mode = true;
+    return {};
+}
 
+[[nodiscard]] Result<void> parse_cli_value_option(
+    std::string_view arg,
+    std::span<const std::string_view> args,
+    std::size_t& idx,
+    CliParseState& state) {
+    if (arg == "--pings") {
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
+            return parse_bounded_size(v, "--pings", 1, 50);
+        });
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        state.m_options.m_config.m_ping_count = *parsed;
+        state.m_saw_pings = true;
+        return {};
+    }
+    if (arg == "--streams") {
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
+            return parse_bounded_size(v, "--streams", 1, 8);
+        });
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        state.m_options.m_config.m_stream_count = *parsed;
+        state.m_saw_streams = true;
+        return {};
+    }
+    if (arg == "--duration") {
+        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
+            return parse_bounded_size(v, "--duration", 1, 60);
+        });
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        state.m_options.m_config.m_phase_duration = std::chrono::seconds{static_cast<std::int64_t>(*parsed)};
+        state.m_saw_duration = true;
+        return {};
+    }
+    if (arg == "--endpoint" || arg == "--server") {
+        const auto parsed = take_value(args, idx, arg).and_then(validate_endpoint);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        state.m_options.m_config.m_endpoint = *parsed;
+        return {};
+    }
+    return std::unexpected(AppError{
+        .m_kind = ErrorKind::InvalidArgument,
+        .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
+    });
+}
+
+[[nodiscard]] Result<void> parse_cli_arg(
+    std::string_view arg,
+    std::span<const std::string_view> args,
+    std::size_t& idx,
+    CliParseState& state) {
+    if (arg == "-h" || arg == "--help") {
+        return set_cli_mode(state, OutputMode::Help);
+    }
+    if (arg == "-v" || arg == "--version") {
+        return set_cli_mode(state, OutputMode::Version);
+    }
+    if (arg == "-t" || arg == "--tui") {
+        return set_cli_mode(state, OutputMode::Tui);
+    }
+    if (arg == "--cli") {
+        return set_cli_mode(state, OutputMode::Cli);
+    }
+    if (arg == "--json") {
+        return set_cli_mode(state, OutputMode::Json);
+    }
+    if (arg == "--no-color") {
+        state.m_options.m_color = ColorPolicy::Never;
+        return {};
+    }
+    if (arg == "--color") {
+        state.m_options.m_color = ColorPolicy::Always;
+        return {};
+    }
+    if (arg == "--quick") {
+        state.m_options.m_quick = true;
+        return {};
+    }
+    return parse_cli_value_option(arg, args, idx, state);
+}
+
+Result<CliOptions> parse_cli(std::span<const std::string_view> args) {
+    CliParseState state{};
     for (std::size_t i = 0; i < args.size(); ++i) {
-        const auto arg = args[i];
-        if (arg == "-h" || arg == "--help") {
-            return set_mode(OutputMode::Help).transform([&] { return options; });
+        const auto arg = args.subspan(i, 1).front();
+        if (const auto res = parse_cli_arg(arg, args, i, state); !res) {
+            return std::unexpected(res.error());
         }
-        if (arg == "-v" || arg == "--version") {
-            return set_mode(OutputMode::Version).transform([&] { return options; });
-        }
-        if (arg == "-t" || arg == "--tui") {
-            if (auto res = set_mode(OutputMode::Tui); !res) {
-                return std::unexpected(res.error());
-            }
-        } else if (arg == "--cli") {
-            if (auto res = set_mode(OutputMode::Cli); !res) {
-                return std::unexpected(res.error());
-            }
-        } else if (arg == "--json") {
-            if (auto res = set_mode(OutputMode::Json); !res) {
-                return std::unexpected(res.error());
-            }
-        } else if (arg == "--no-color") {
-            options.m_color = ColorPolicy::Never;
-        } else if (arg == "--color") {
-            options.m_color = ColorPolicy::Always;
-        } else if (arg == "--quick") {
-            options.m_quick = true;
-        } else if (arg == "--pings") {
-            const auto parsed = take_value(args, i, arg).and_then([](std::string_view v) {
-                return parse_bounded_size(v, "--pings", 1, 50);
-            });
-            if (!parsed) {
-                return std::unexpected(parsed.error());
-            }
-            options.m_config.m_ping_count = *parsed;
-            saw_pings = true;
-        } else if (arg == "--streams") {
-            const auto parsed = take_value(args, i, arg).and_then([](std::string_view v) {
-                return parse_bounded_size(v, "--streams", 1, 8);
-            });
-            if (!parsed) {
-                return std::unexpected(parsed.error());
-            }
-            options.m_config.m_stream_count = *parsed;
-            saw_streams = true;
-        } else if (arg == "--duration") {
-            const auto parsed = take_value(args, i, arg).and_then([](std::string_view v) {
-                return parse_bounded_size(v, "--duration", 1, 60);
-            });
-            if (!parsed) {
-                return std::unexpected(parsed.error());
-            }
-            options.m_config.m_phase_duration = std::chrono::seconds{static_cast<std::int64_t>(*parsed)};
-            saw_duration = true;
-        } else if (arg == "--endpoint" || arg == "--server") {
-            const auto parsed = take_value(args, i, arg).and_then(validate_endpoint);
-            if (!parsed) {
-                return std::unexpected(parsed.error());
-            }
-            options.m_config.m_endpoint = *parsed;
-        } else {
-            return std::unexpected(AppError{
-                .m_kind = ErrorKind::InvalidArgument,
-                .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
-            });
+        if (state.m_stop) {
+            return state.m_options;
         }
     }
 
-    if (options.m_quick) {
-        if (!saw_pings) {
-            options.m_config.m_ping_count = 5;
+    if (state.m_options.m_quick) {
+        if (!state.m_saw_pings) {
+            state.m_options.m_config.m_ping_count = 5;
         }
-        if (!saw_streams) {
-            options.m_config.m_stream_count = 2;
+        if (!state.m_saw_streams) {
+            state.m_options.m_config.m_stream_count = 2;
         }
-        if (!saw_duration) {
-            options.m_config.m_phase_duration = std::chrono::seconds{4};
+        if (!state.m_saw_duration) {
+            state.m_options.m_config.m_phase_duration = std::chrono::seconds{4};
         }
     }
 
-    return options;
+    return state.m_options;
 }
 
 Metadata parse_trace(std::string_view body) {
@@ -319,22 +365,22 @@ Metadata parse_meta_json(std::string_view body) {
         body = body.substr(0, MAX_META_BYTES);
     }
     Metadata meta{};
-    if (const auto ip = extract_json_string(body, "clientIp")) {
+    if (const auto ip = extract_json_string(body, JsonKey{"clientIp"})) {
         meta.m_ip = *ip;
     }
-    if (const auto isp = extract_json_string(body, "asOrganization")) {
+    if (const auto isp = extract_json_string(body, JsonKey{"asOrganization"})) {
         meta.m_isp = *isp;
     }
-    if (const auto city = extract_json_string(body, "city")) {
+    if (const auto city = extract_json_string(body, JsonKey{"city"})) {
         meta.m_city = *city;
     }
-    if (const auto region = extract_json_string(body, "region")) {
+    if (const auto region = extract_json_string(body, JsonKey{"region"})) {
         meta.m_region = *region;
     }
-    if (const auto country = extract_json_string(body, "country")) {
+    if (const auto country = extract_json_string(body, JsonKey{"country"})) {
         meta.m_country = *country;
     }
-    if (const auto colo = extract_json_string(body, "colo")) {
+    if (const auto colo = extract_json_string(body, JsonKey{"colo"})) {
         meta.m_colo = *colo;
     }
     return meta;

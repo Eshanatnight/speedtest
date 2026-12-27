@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "parse.hpp"
 
+#include <cstdio>
 #include <exception>
 #include <print>
 #include <ranges>
@@ -27,7 +28,12 @@ int main(int argc, char* argv[]) {
         }
         return *outcome;
     } catch (const std::exception& ex) {
-        std::println(stderr, "fatal error: {}", ex.what());
+        std::fputs("fatal error: ", stderr);
+        std::fputs(ex.what(), stderr);
+        std::fputc('\n', stderr);
+        return 1;
+    } catch (...) {
+        std::fputs("fatal error: unknown exception\n", stderr);
         return 1;
     }
 }

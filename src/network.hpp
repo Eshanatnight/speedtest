@@ -23,6 +23,6 @@ using EmitFn = std::function<void(Msg)>;
 [[nodiscard]] Result<TestResult> run_speedtest(
     const SpeedTestConfig& config,
     const EmitFn& emit,
-    std::stop_token stop_token);
+    const std::stop_token& stop_token);
 
 } // namespace speedtest
