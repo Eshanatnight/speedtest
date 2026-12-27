@@ -16,8 +16,7 @@ inline constexpr std::string_view VERSION = "0.1.0";
 inline constexpr std::string_view DEFAULT_ENDPOINT = "https://speed.cloudflare.com";
 inline constexpr std::size_t MAX_HISTORY_SAMPLES = 240;
 
-template <class... Ts>
-struct Overloaded : Ts... {
+template <class... Ts> struct Overloaded : Ts... {
     using Ts::operator()...;
 };
 
@@ -34,8 +33,7 @@ struct AppError {
     std::string m_message;
 };
 
-template <class T>
-using Result = std::expected<T, AppError>;
+template <class T> using Result = std::expected<T, AppError>;
 
 enum class OutputMode : std::uint8_t {
     Cli,
@@ -56,8 +54,8 @@ struct SpeedTestConfig {
     std::size_t m_ping_count = 10;
     std::size_t m_stream_count = 4;
     std::chrono::seconds m_phase_duration{8};
-    std::size_t m_upload_chunk_bytes = 8uz * 1024uz * 1024uz;
-    std::size_t m_download_chunk_bytes = 50uz * 1024uz * 1024uz;
+    std::size_t m_upload_chunk_bytes = 8UZ * 1024UZ * 1024UZ;
+    std::size_t m_download_chunk_bytes = 50UZ * 1024UZ * 1024UZ;
     std::size_t m_connect_timeout_s = 10;
 };
 
@@ -175,19 +173,18 @@ struct RestartRequestedMsg {};
 
 struct QuitRequestedMsg {};
 
-using Msg = std::variant<
-    PhaseChangedMsg,
-    MetadataReceivedMsg,
-    PingSampledMsg,
-    DownloadProgressedMsg,
-    UploadProgressedMsg,
-    TestFinishedMsg,
-    TestFailedMsg,
-    TestCancelledMsg,
-    TickMsg,
-    ResizedMsg,
-    RestartRequestedMsg,
-    QuitRequestedMsg>;
+using Msg = std::variant<PhaseChangedMsg,
+                         MetadataReceivedMsg,
+                         PingSampledMsg,
+                         DownloadProgressedMsg,
+                         UploadProgressedMsg,
+                         TestFinishedMsg,
+                         TestFailedMsg,
+                         TestCancelledMsg,
+                         TickMsg,
+                         ResizedMsg,
+                         RestartRequestedMsg,
+                         QuitRequestedMsg>;
 
 struct Model {
     SpeedTestConfig m_config{};

@@ -8,7 +8,10 @@ Checks: >
   -cppcoreguidelines-avoid-magic-numbers,
   -readability-magic-numbers,
   -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-pro-type-union-access,
   -readability-identifier-length,
+  -readability-redundant-member-init,
   -modernize-use-trailing-return-type
-WarningsAsErrors: ''
-HeaderFilterRegex: 'src/.*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/src/[^/]*$'

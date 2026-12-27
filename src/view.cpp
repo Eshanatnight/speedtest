@@ -20,7 +20,8 @@ namespace speedtest {
 namespace {
 
 constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
-    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
+};
 
 [[nodiscard]] constexpr bool is_running(Phase phase) noexcept {
     return phase == Phase::Metadata || phase == Phase::Ping || phase == Phase::Download || phase == Phase::Upload;
@@ -45,20 +46,16 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
         case Phase::Idle: return 0.0;
         case Phase::Metadata: return 0.06;
         case Phase::Ping: {
-            const double frac = m.m_pings_total == 0
-                ? 0.0
-                : static_cast<double>(m.m_pings_sent) / static_cast<double>(m.m_pings_total);
-            return 0.08 + std::clamp(frac, 0.0, 1.0) * 0.14;
+            const double frac =
+                m.m_pings_total == 0 ? 0.0 : static_cast<double>(m.m_pings_sent) / static_cast<double>(m.m_pings_total);
+            return 0.08 + (std::clamp(frac, 0.0, 1.0) * 0.14);
         }
-        case Phase::Download: return 0.22 + std::clamp(m.m_download_progress, 0.0, 1.0) * 0.39;
-        case Phase::Upload: return 0.61 + std::clamp(m.m_upload_progress, 0.0, 1.0) * 0.39;
+        case Phase::Download: return 0.22 + (std::clamp(m.m_download_progress, 0.0, 1.0) * 0.39);
+        case Phase::Upload: return 0.61 + (std::clamp(m.m_upload_progress, 0.0, 1.0) * 0.39);
         case Phase::Complete: return 1.0;
         case Phase::Failed:
         case Phase::Cancelled:
-            return std::clamp(
-                0.22 + m.m_download_progress * 0.39 + m.m_upload_progress * 0.39,
-                0.0,
-                1.0);
+            return std::clamp(0.22 + (m.m_download_progress * 0.39) + (m.m_upload_progress * 0.39), 0.0, 1.0);
     }
     std::unreachable();
 }
@@ -92,18 +89,20 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
         }
         const auto w = static_cast<std::size_t>(width);
         if (data.empty()) {
-            return std::vector<int>(w, 0);
+            std::vector<int> zeros(w, 0);
+            return zeros;
         }
         const auto binned = resample_sparkline(data, w);
         const auto max_it = std::ranges::max_element(binned);
         const double peak = max_it != binned.end() ? *max_it : 0.0;
         if (peak <= 0.0) {
-            return std::vector<int>(w, 0);
+            std::vector<int> zeros(w, 0);
+            return zeros;
         }
 
         std::vector<int> out;
         out.reserve(w);
-        const double scale = static_cast<double>(height - 1);
+        const auto scale = static_cast<double>(height - 1);
         for (double val : binned) {
             const double norm = std::clamp(val / peak, 0.0, 1.0);
             out.push_back(static_cast<int>(std::llround(norm * scale)));
@@ -116,27 +115,28 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
 }
 
 [[nodiscard]] ftxui::Element render_stepper(Phase phase, bool use_color) {
-    constexpr std::array<std::pair<int, std::string_view>, 5> STEPS = {{
-        {1, "Meta"},
-        {2, "Ping"},
-        {3, "Download"},
-        {4, "Upload"},
-        {5, "Done"},
-    }};
+    constexpr std::array<std::pair<int, std::string_view>, 5> STEPS = {
+        {
+            {1, "Meta"},
+            {2, "Ping"},
+            {3, "Download"},
+            {4, "Upload"},
+            {5, "Done"},
+        },
+    };
 
     const int current = phase_rank(phase);
     ftxui::Elements items;
-    for (std::size_t i = 0; i < STEPS.size(); ++i) {
-        const auto [rank, label] = STEPS[i];
-        if (i > 0) {
+    bool first = true;
+    for (const auto [rank, label] : STEPS) {
+        if (!first) {
             items.push_back(ftxui::text("  ›  ") | ftxui::dim);
         }
+        first = false;
         if (current > rank || current == 5) {
-            items.push_back(
-                colored_text(std::format("● {}", label), ftxui::Color::GreenLight, use_color));
+            items.push_back(colored_text(std::format("● {}", label), ftxui::Color::GreenLight, use_color));
         } else if (current == rank) {
-            items.push_back(
-                colored_text(std::format("◉ {}", label), ftxui::Color::CyanLight, use_color) | ftxui::bold);
+            items.push_back(colored_text(std::format("◉ {}", label), ftxui::Color::CyanLight, use_color) | ftxui::bold);
         } else {
             items.push_back(ftxui::text(std::format("○ {}", label)) | ftxui::dim);
         }
@@ -144,20 +144,18 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
     return ftxui::hbox(std::move(items)) | ftxui::center;
 }
 
-[[nodiscard]] ftxui::Element render_transfer_card(
-    std::string_view title,
-    ftxui::Color accent,
-    const std::string& headline,
-    const std::string& detail,
-    std::vector<double> series,
-    bool use_color) {
+[[nodiscard]] ftxui::Element render_transfer_card(std::string_view title,
+                                                  ftxui::Color accent,
+                                                  const std::string& headline,
+                                                  const std::string& detail,
+                                                  std::vector<double> series,
+                                                  bool use_color) {
     using namespace ftxui;
 
-    const auto chart = series.empty()
-        ? (text("awaiting samples...") | dim | center | size(HEIGHT, EQUAL, 3))
-        : (graph(make_graph_fn(std::move(series)))
-           | maybe_color(accent, use_color)
-           | size(HEIGHT, EQUAL, 3));
+    const auto chart =
+        series.empty()
+            ? (text("awaiting samples...") | dim | center | size(HEIGHT, EQUAL, 3))
+            : (graph(make_graph_fn(std::move(series))) | maybe_color(accent, use_color) | size(HEIGHT, EQUAL, 3));
 
     return vbox({
                hbox({
@@ -167,37 +165,31 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
                }),
                chart | flex,
                text(detail) | dim | center,
-           })
-        | borderRounded
-        | flex;
+           }) |
+           borderRounded | flex;
 }
 
 [[nodiscard]] ftxui::Element render_latency_card(const Model& model) {
     using namespace ftxui;
 
     const bool use_color = model.m_use_color;
-    const std::string headline = model.m_latency
-        .transform([](const LatencyStats& l) { return std::format("{:.2f} ms", l.m_avg_ms); })
-        .value_or(model.m_phase == Phase::Ping ? "probing..." : "—");
+    const std::string headline =
+        model.m_latency.transform([](const LatencyStats& l) { return std::format("{:.2f} ms", l.m_avg_ms); })
+            .value_or(model.m_phase == Phase::Ping ? "probing..." : "—");
 
-    const std::string detail = model.m_latency
-        .transform([](const LatencyStats& l) {
-            return std::format(
-                "min {:.1f} | med {:.1f} | p95 {:.1f} | max {:.1f} | jit {:.2f} | loss {:.1f}%",
-                l.m_min_ms,
-                l.m_median_ms,
-                l.m_p95_ms,
-                l.m_max_ms,
-                l.m_jitter_ms,
-                l.m_packet_loss_pct);
-        })
-        .value_or(std::format("{}/{} probes completed", model.m_pings_sent, model.m_pings_total));
+    const std::string detail =
+        model.m_latency
+            .transform([](const LatencyStats& l) {
+                return std::format("min {:.1f} | med {:.1f} | p95 {:.1f} | max {:.1f} | jit {:.2f} | loss {:.1f}%",
+                                   l.m_min_ms, l.m_median_ms, l.m_p95_ms, l.m_max_ms, l.m_jitter_ms,
+                                   l.m_packet_loss_pct);
+            })
+            .value_or(std::format("{}/{} probes completed", model.m_pings_sent, model.m_pings_total));
 
     const auto chart = model.m_ping_samples_ms.empty()
-        ? (text("awaiting latency probes...") | dim | center | size(HEIGHT, EQUAL, 2))
-        : (graph(make_graph_fn(model.m_ping_samples_ms))
-           | maybe_color(Color::YellowLight, use_color)
-           | size(HEIGHT, EQUAL, 2));
+                           ? (text("awaiting latency probes...") | dim | center | size(HEIGHT, EQUAL, 2))
+                           : (graph(make_graph_fn(model.m_ping_samples_ms)) |
+                              maybe_color(Color::YellowLight, use_color) | size(HEIGHT, EQUAL, 2));
 
     return vbox({
                hbox({
@@ -207,8 +199,8 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
                }),
                chart,
                text(detail) | dim | center,
-           })
-        | borderRounded;
+           }) |
+           borderRounded;
 }
 
 [[nodiscard]] ftxui::Element render_metadata_row(const Model& model) {
@@ -241,6 +233,17 @@ constexpr std::array<std::string_view, 10> SPINNER_FRAMES = {
     });
 }
 
+[[nodiscard]] std::string_view status_icon(const Model& model) {
+    if (is_running(model.m_phase)) {
+        return SPINNER_FRAMES.at(model.m_frame % SPINNER_FRAMES.size());
+    }
+    switch (model.m_phase) {
+        case Phase::Complete: return "✓";
+        case Phase::Failed: return "✗";
+        default: return "•";
+    }
+}
+
 } // namespace
 
 ftxui::Element render_tui(const Model& model) {
@@ -248,49 +251,40 @@ ftxui::Element render_tui(const Model& model) {
 
     const bool use_color = model.m_use_color;
     const Color status_color = status_color_for(model.m_phase);
-    const std::string_view spinner = is_running(model.m_phase)
-        ? SPINNER_FRAMES[model.m_frame % SPINNER_FRAMES.size()]
-        : (model.m_phase == Phase::Complete ? "✓" : (model.m_phase == Phase::Failed ? "✗" : "•"));
+    const std::string_view spinner = status_icon(model);
 
     const double prog = overall_progress(model);
 
-    const auto dl_series = model.m_download_samples
-        | std::views::transform([](const TransferSample& s) { return s.m_mbps; })
-        | std::ranges::to<std::vector>();
-    const double dl_shown = model.m_phase == Phase::Download
-        ? model.m_download_current_mbps
-        : model.m_download.transform([](const TransferStats& s) { return s.m_mbps; }).value_or(0.0);
-    const std::string dl_headline = (model.m_download || model.m_phase == Phase::Download)
-        ? format_speed(dl_shown)
-        : "—";
+    const auto dl_series = model.m_download_samples |
+                           std::views::transform([](const TransferSample& s) { return s.m_mbps; }) |
+                           std::ranges::to<std::vector>();
+    const double dl_shown =
+        model.m_phase == Phase::Download
+            ? model.m_download_current_mbps
+            : model.m_download.transform([](const TransferStats& s) { return s.m_mbps; }).value_or(0.0);
+    const std::string dl_headline =
+        (model.m_download || model.m_phase == Phase::Download) ? format_speed(dl_shown) : "—";
     const std::string dl_detail = model.m_download
-        .transform([](const TransferStats& s) {
-            return std::format(
-                "peak {}  |  {} in {:.1f}s",
-                format_speed(s.m_peak_mbps),
-                format_bytes(s.m_bytes),
-                s.m_elapsed_s);
-        })
-        .value_or("waiting");
+                                      .transform([](const TransferStats& s) {
+                                          return std::format("peak {}  |  {} in {:.1f}s", format_speed(s.m_peak_mbps),
+                                                             format_bytes(s.m_bytes), s.m_elapsed_s);
+                                      })
+                                      .value_or("waiting");
 
-    const auto ul_series = model.m_upload_samples
-        | std::views::transform([](const TransferSample& s) { return s.m_mbps; })
-        | std::ranges::to<std::vector>();
-    const double ul_shown = model.m_phase == Phase::Upload
-        ? model.m_upload_current_mbps
-        : model.m_upload.transform([](const TransferStats& s) { return s.m_mbps; }).value_or(0.0);
-    const std::string ul_headline = (model.m_upload || model.m_phase == Phase::Upload)
-        ? format_speed(ul_shown)
-        : "—";
+    const auto ul_series = model.m_upload_samples |
+                           std::views::transform([](const TransferSample& s) { return s.m_mbps; }) |
+                           std::ranges::to<std::vector>();
+    const double ul_shown =
+        model.m_phase == Phase::Upload
+            ? model.m_upload_current_mbps
+            : model.m_upload.transform([](const TransferStats& s) { return s.m_mbps; }).value_or(0.0);
+    const std::string ul_headline = (model.m_upload || model.m_phase == Phase::Upload) ? format_speed(ul_shown) : "—";
     const std::string ul_detail = model.m_upload
-        .transform([](const TransferStats& s) {
-            return std::format(
-                "peak {}  |  {} in {:.1f}s",
-                format_speed(s.m_peak_mbps),
-                format_bytes(s.m_bytes),
-                s.m_elapsed_s);
-        })
-        .value_or("waiting");
+                                      .transform([](const TransferStats& s) {
+                                          return std::format("peak {}  |  {} in {:.1f}s", format_speed(s.m_peak_mbps),
+                                                             format_bytes(s.m_bytes), s.m_elapsed_s);
+                                      })
+                                      .value_or("waiting");
 
     Elements body{
         hbox({
@@ -316,13 +310,11 @@ ftxui::Element render_tui(const Model& model) {
     };
 
     if (model.m_error) {
-        body.push_back(
-            hbox({
-                colored_text("Error: ", Color::RedLight, use_color) | bold,
-                text(model.m_error->m_message),
-            })
-            | borderRounded
-            | maybe_color(Color::RedLight, use_color));
+        body.push_back(hbox({
+                           colored_text("Error: ", Color::RedLight, use_color) | bold,
+                           text(model.m_error->m_message),
+                       }) |
+                       borderRounded | maybe_color(Color::RedLight, use_color));
     }
 
     body.push_back(separator());
@@ -335,10 +327,7 @@ ftxui::Element render_tui(const Model& model) {
         text(std::format("run #{}", model.m_run_id)) | dim,
     }));
 
-    return vbox(std::move(body))
-        | borderRounded
-        | size(WIDTH, LESS_THAN, 96)
-        | center;
+    return vbox(std::move(body)) | borderRounded | size(WIDTH, LESS_THAN, 96) | center;
 }
 
 std::string render_cli_progress(const Model& model) {
@@ -347,7 +336,7 @@ std::string render_cli_progress(const Model& model) {
     const std::string_view yellow = model.m_use_color ? "\x1b[33m" : "";
     const std::string_view green = model.m_use_color ? "\x1b[32m" : "";
     const std::string_view magenta = model.m_use_color ? "\x1b[35m" : "";
-    const auto spin = SPINNER_FRAMES[model.m_frame % SPINNER_FRAMES.size()];
+    const auto spin = SPINNER_FRAMES.at(model.m_frame % SPINNER_FRAMES.size());
 
     const auto make_bar = [](double ratio, std::size_t width) {
         const double clamped = std::clamp(std::isfinite(ratio) ? ratio : 0.0, 0.0, 1.0);
@@ -364,46 +353,26 @@ std::string render_cli_progress(const Model& model) {
     };
 
     switch (model.m_phase) {
-        case Phase::Metadata:
-            return std::format("{}{}{} Discovering server...", accent, spin, reset);
+        case Phase::Metadata: return std::format("{}{}{} Discovering server...", accent, spin, reset);
         case Phase::Ping: {
-            const auto avg = model.m_latency
-                .transform([](const LatencyStats& l) { return std::format("{:.2f} ms", l.m_avg_ms); })
-                .value_or("...");
-            return std::format(
-                "{}{}{} Latency  [{}/{}] avg {}",
-                yellow,
-                spin,
-                reset,
-                model.m_pings_sent,
-                model.m_pings_total,
-                avg);
+            const auto avg =
+                model.m_latency.transform([](const LatencyStats& l) { return std::format("{:.2f} ms", l.m_avg_ms); })
+                    .value_or("...");
+            return std::format("{}{}{} Latency  [{}/{}] avg {}", yellow, spin, reset, model.m_pings_sent,
+                               model.m_pings_total, avg);
         }
         case Phase::Download:
-            return std::format(
-                "{}{}{} Download [{}] {:3.0f}%  {} ({})",
-                green,
-                spin,
-                reset,
-                make_bar(model.m_download_progress, 22),
-                model.m_download_progress * 100.0,
-                format_speed(model.m_download_current_mbps),
-                format_bytes(model.m_download_bytes));
+            return std::format("{}{}{} Download [{}] {:3.0f}%  {} ({})", green, spin, reset,
+                               make_bar(model.m_download_progress, 22), model.m_download_progress * 100.0,
+                               format_speed(model.m_download_current_mbps), format_bytes(model.m_download_bytes));
         case Phase::Upload:
-            return std::format(
-                "{}{}{} Upload   [{}] {:3.0f}%  {} ({})",
-                magenta,
-                spin,
-                reset,
-                make_bar(model.m_upload_progress, 22),
-                model.m_upload_progress * 100.0,
-                format_speed(model.m_upload_current_mbps),
-                format_bytes(model.m_upload_bytes));
+            return std::format("{}{}{} Upload   [{}] {:3.0f}%  {} ({})", magenta, spin, reset,
+                               make_bar(model.m_upload_progress, 22), model.m_upload_progress * 100.0,
+                               format_speed(model.m_upload_current_mbps), format_bytes(model.m_upload_bytes));
         case Phase::Idle:
         case Phase::Complete:
         case Phase::Failed:
-        case Phase::Cancelled:
-            return std::string{phase_label(model.m_phase)};
+        case Phase::Cancelled: return std::string{phase_label(model.m_phase)};
     }
     std::unreachable();
 }
