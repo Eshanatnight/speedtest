@@ -62,6 +62,9 @@ if(BUILD_TESTING)
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(Catch2)
+    # Match speedtest_tests' C++ standard so Catch2 compiles C++17+ StringMaker
+    # specializations (e.g. std::string_view) instead of defaulting to cxx_std_14 on MSVC.
+    target_compile_features(Catch2 PUBLIC cxx_std_23)
 endif()
 
 # --- Project targets ---
