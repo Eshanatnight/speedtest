@@ -185,8 +185,7 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
         }
         return true;
     }
-    if (event == ftxui::Event::Character('g') || event == ftxui::Event::Character('G') ||
-        event == ftxui::Event::Tab) {
+    if (event == ftxui::Event::Character('g') || event == ftxui::Event::Character('G') || event == ftxui::Event::Tab) {
         model = update(std::move(model), ToggleGraphModeMsg{});
         return true;
     }
@@ -221,22 +220,22 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
         animating.store(true, std::memory_order_relaxed);
 
         const auto cfg = std::make_shared<const SpeedTestConfig>(model.m_config);
-        worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id,
-                               &animating](const std::stop_token& stop_tok) -> void {
-            const auto post_msg = [&](Msg msg) -> void {
-                screen.Post(
-                    [&screen, &model, &active_run_id, &animating, this_run_id, queued = std::move(msg)] mutable -> void {
-                    if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
-                        return;
-                    }
-                    model = update(std::move(model), queued);
-                    animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
-                    // FTXUI v7 Post(Closure) does not invalidate frame_valid_; Event::Custom forces a redraw.
-                    screen.PostEvent(ftxui::Event::Custom);
-                });
-            };
-            execute_worker(*cfg, stop_tok, post_msg);
-        }};
+        worker = std::jthread{
+            [cfg, this_run_id, &screen, &model, &active_run_id, &animating](const std::stop_token& stop_tok) -> void {
+                const auto post_msg = [&](Msg msg) -> void {
+                    screen.Post([&screen, &model, &active_run_id, &animating, this_run_id,
+                                 queued = std::move(msg)] mutable -> void {
+                        if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
+                            return;
+                        }
+                        model = update(std::move(model), queued);
+                        animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
+                        // FTXUI v7 Post(Closure) does not invalidate frame_valid_; Event::Custom forces a redraw.
+                        screen.PostEvent(ftxui::Event::Custom);
+                    });
+                };
+                execute_worker(*cfg, stop_tok, post_msg);
+            }};
     };
 
     start_worker();

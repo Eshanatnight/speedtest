@@ -199,7 +199,9 @@ struct LatencyBarSpec {
 
 } // namespace
 
-[[nodiscard]] static auto make_theme() -> Theme { return Theme{}; }
+[[nodiscard]] static auto make_theme() -> Theme {
+    return Theme{};
+}
 
 [[nodiscard]] static auto download_palette(const Theme& theme) -> SeriesPalette {
     return SeriesPalette{
@@ -281,10 +283,9 @@ struct LatencyBarSpec {
     return ftxui::text(value) | maybe_color(tint, use_color);
 }
 
-[[nodiscard]] static auto interpolate_triple(float factor,
-                                             const ftxui::Color& start,
-                                             const ftxui::Color& mid,
-                                             const ftxui::Color& end) -> ftxui::Color {
+[[nodiscard]] static auto
+interpolate_triple(float factor, const ftxui::Color& start, const ftxui::Color& mid, const ftxui::Color& end)
+    -> ftxui::Color {
     const float clamped = std::clamp(factor, 0.0F, 1.0F);
     if (clamped <= HALF_F) {
         return ftxui::Color::Interpolate(clamped * DOUBLE_F, start, mid);
@@ -309,11 +310,7 @@ struct LatencyBarSpec {
 [[nodiscard]] static auto progress_gradient_for(Phase phase, const Theme& theme) -> ftxui::LinearGradient {
     switch (phase) {
         case Phase::Upload:
-            return ftxui::LinearGradient()
-                .Angle(0.0F)
-                .Stop(theme.m_ul_start)
-                .Stop(theme.m_ul_mid)
-                .Stop(theme.m_ul_end);
+            return ftxui::LinearGradient().Angle(0.0F).Stop(theme.m_ul_start).Stop(theme.m_ul_mid).Stop(theme.m_ul_end);
         case Phase::Ping: return ftxui::LinearGradient().Angle(0.0F).Stop(theme.m_ping_fast).Stop(theme.m_ping_mid);
         case Phase::Failed: return ftxui::LinearGradient().Angle(0.0F).Stop(theme.m_bad).Stop(theme.m_ping_high);
         case Phase::Cancelled: return ftxui::LinearGradient().Angle(0.0F).Stop(theme.m_ping_mid).Stop(theme.m_muted);
@@ -321,11 +318,7 @@ struct LatencyBarSpec {
         case Phase::Metadata:
         case Phase::Download:
         case Phase::Complete:
-            return ftxui::LinearGradient()
-                .Angle(0.0F)
-                .Stop(theme.m_dl_start)
-                .Stop(theme.m_dl_mid)
-                .Stop(theme.m_dl_end);
+            return ftxui::LinearGradient().Angle(0.0F).Stop(theme.m_dl_start).Stop(theme.m_dl_mid).Stop(theme.m_dl_end);
     }
     std::unreachable();
 }
@@ -383,10 +376,9 @@ struct LatencyBarSpec {
     return slash == std::string_view::npos ? endpoint : endpoint.substr(0, slash);
 }
 
-[[nodiscard]] static auto styled_window(ftxui::Element title,
-                                        ftxui::Element content,
-                                        ftxui::Color border_color,
-                                        bool use_color) -> ftxui::Element {
+[[nodiscard]] static auto
+styled_window(ftxui::Element title, ftxui::Element content, ftxui::Color border_color, bool use_color)
+    -> ftxui::Element {
     return ftxui::window(std::move(title), std::move(content), ftxui::ROUNDED) | maybe_color(border_color, use_color);
 }
 
@@ -401,13 +393,9 @@ static auto draw_pt(ftxui::Canvas& canvas, int pos_x, int pos_y, const ftxui::Co
     }
 }
 
-static auto draw_line(ftxui::Canvas& canvas,
-                      int x1_pos,
-                      int y1_pos,
-                      int x2_pos,
-                      int y2_pos,
-                      const ftxui::Color& col,
-                      bool use_color) -> void {
+static auto draw_line(
+    ftxui::Canvas& canvas, int x1_pos, int y1_pos, int x2_pos, int y2_pos, const ftxui::Color& col, bool use_color)
+    -> void {
     if (canvas.width() <= 0 || canvas.height() <= 0) {
         return;
     }
@@ -516,8 +504,8 @@ static auto draw_stippled_area(ftxui::Canvas& canvas,
         for (int pos_y = col_y + 1; pos_y < height - 1; ++pos_y) {
             const bool near_crest = (pos_y - col_y) <= AREA_CREST_DEPTH;
             if (((pos_x + pos_y) % 2 == 0) && (near_crest || (pos_y % 2 == 0))) {
-                const float ratio = height > 1 ? 1.0F - (static_cast<float>(pos_y) / static_cast<float>(height - 1))
-                                               : 0.0F;
+                const float ratio =
+                    height > 1 ? 1.0F - (static_cast<float>(pos_y) / static_cast<float>(height - 1)) : 0.0F;
                 const auto fill_col =
                     ftxui::Color::Interpolate(ratio * FILL_GRADIENT_SCALE, palette.m_fill, palette.m_mid);
                 draw_pt(canvas, pos_x, pos_y, fill_col, use_color);
@@ -621,10 +609,9 @@ static auto draw_dial_arc(ftxui::Canvas& canvas,
         const double angle = std::numbers::pi + (frac * std::numbers::pi);
         const double cos_a = std::cos(angle);
         const double sin_a = std::sin(angle);
-        const auto col = gradient_pal != nullptr
-                             ? interpolate_triple(static_cast<float>(frac), gradient_pal->m_start, gradient_pal->m_mid,
-                                                  gradient_pal->m_end)
-                             : *flat_col;
+        const auto col = gradient_pal != nullptr ? interpolate_triple(static_cast<float>(frac), gradient_pal->m_start,
+                                                                      gradient_pal->m_mid, gradient_pal->m_end)
+                                                 : *flat_col;
         for (const double radial_offset : {0.0, DIAL_STROKE_INNER}) {
             const int pos_x = static_cast<int>(std::llround(geom.m_cx + ((geom.m_rx + radial_offset) * cos_a)));
             const int pos_y = static_cast<int>(std::llround(geom.m_cy + ((geom.m_ry + radial_offset) * sin_a)));
@@ -664,8 +651,10 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
     for (int tick = 1; tick <= 3; ++tick) {
         const double frac = static_cast<double>(tick) * QUARTER;
         const double angle = std::numbers::pi + (frac * std::numbers::pi);
-        const int pos_x = static_cast<int>(std::llround(geom.m_cx + ((geom.m_rx + DIAL_TICK_OFFSET) * std::cos(angle))));
-        const int pos_y = static_cast<int>(std::llround(geom.m_cy + ((geom.m_ry + DIAL_TICK_OFFSET) * std::sin(angle))));
+        const int pos_x =
+            static_cast<int>(std::llround(geom.m_cx + ((geom.m_rx + DIAL_TICK_OFFSET) * std::cos(angle))));
+        const int pos_y =
+            static_cast<int>(std::llround(geom.m_cy + ((geom.m_ry + DIAL_TICK_OFFSET) * std::sin(angle))));
         draw_pt(canvas, pos_x, pos_y, theme.m_muted, use_color);
     }
 
@@ -737,7 +726,8 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
         ftxui::hbox({
             colored_text("0", theme.m_muted, use_color) | ftxui::dim,
             ftxui::filler(),
-            ftxui::text(headline) | ftxui::bold | maybe_color(has_value ? ftxui::Color::White : theme.m_muted, use_color),
+            ftxui::text(headline) | ftxui::bold |
+                maybe_color(has_value ? ftxui::Color::White : theme.m_muted, use_color),
             ftxui::filler(),
             colored_text(max_label, theme.m_muted, use_color) | ftxui::dim,
         }),
@@ -802,11 +792,9 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
            ftxui::size(ftxui::WIDTH, ftxui::EQUAL, CONN_CARD_WIDTH);
 }
 
-[[nodiscard]] static auto render_y_axis(double y_max,
-                                        std::string_view zero_label,
-                                        const Theme& theme,
-                                        bool use_color,
-                                        bool is_speed) -> ftxui::Element {
+[[nodiscard]] static auto
+render_y_axis(double y_max, std::string_view zero_label, const Theme& theme, bool use_color, bool is_speed)
+    -> ftxui::Element {
     const std::string top = is_speed ? format_axis_speed(y_max) : format_axis_ms(y_max);
     const std::string mid = is_speed ? format_axis_speed(y_max * HALF) : format_axis_ms(y_max * HALF);
     const std::size_t col_w = std::max({top.size(), mid.size(), zero_label.size(), MIN_AXIS_WIDTH});
@@ -848,16 +836,16 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
 
 [[nodiscard]] static auto render_transfer_chart_card(const TransferChartSpec& spec, const Theme& theme)
     -> ftxui::Element {
-    const double peak =
-        std::max({max_sample_mbps(spec.m_samples), spec.m_current_mbps, spec.m_stats ? spec.m_stats->m_peak_mbps : 0.0});
+    const double peak = std::max(
+        {max_sample_mbps(spec.m_samples), spec.m_current_mbps, spec.m_stats ? spec.m_stats->m_peak_mbps : 0.0});
     const double y_max = nice_axis_max(peak * Y_HEADROOM_FACTOR);
     const double x_max_s = std::max({spec.m_phase_duration_s, spec.m_elapsed_s, 1.0});
     const std::string max_str = format_axis_speed(y_max);
     const std::size_t axis_w = std::max({max_str.size(), format_axis_speed(y_max * HALF).size(), MIN_AXIS_WIDTH});
 
-    const std::string headline =
-        (spec.m_stats || spec.m_is_active) ? format_speed(spec.m_is_active ? spec.m_current_mbps : spec.m_stats->m_mbps)
-                                           : "";
+    const std::string headline = (spec.m_stats || spec.m_is_active)
+                                     ? format_speed(spec.m_is_active ? spec.m_current_mbps : spec.m_stats->m_mbps)
+                                     : "";
     const std::string meta_tag = spec.m_stats ? std::format(" · {}", format_bytes(spec.m_stats->m_bytes)) : "";
 
     const auto title_el = ftxui::hbox({
@@ -876,18 +864,18 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
     const std::size_t frame = spec.m_frame;
     const bool use_color = spec.m_use_color;
 
-    auto plot = ftxui::canvas(
-        CHART_CANVAS_W, CHART_CANVAS_H,
-        [owned_samples = std::move(owned_samples), y_max, x_max_s, avg_mbps, palette, theme, is_active, frame,
-         use_color](ftxui::Canvas& canvas) -> void {
-            draw_canvas_grid(canvas, theme, use_color);
-            if (avg_mbps > 0.0 && canvas.height() > 1) {
-                const int avg_y = value_to_y(avg_mbps, y_max, canvas.height());
-                draw_dashed_h(canvas, avg_y, theme.m_avg_line, AVG_DASH_STEP, use_color);
-            }
-            const auto cols = map_samples_to_columns(owned_samples, canvas.width(), x_max_s);
-            draw_transfer_series(canvas, cols, y_max, palette, theme, true, is_active, frame, use_color);
-        });
+    auto plot =
+        ftxui::canvas(CHART_CANVAS_W, CHART_CANVAS_H,
+                      [owned_samples = std::move(owned_samples), y_max, x_max_s, avg_mbps, palette, theme, is_active,
+                       frame, use_color](ftxui::Canvas& canvas) -> void {
+                          draw_canvas_grid(canvas, theme, use_color);
+                          if (avg_mbps > 0.0 && canvas.height() > 1) {
+                              const int avg_y = value_to_y(avg_mbps, y_max, canvas.height());
+                              draw_dashed_h(canvas, avg_y, theme.m_avg_line, AVG_DASH_STEP, use_color);
+                          }
+                          const auto cols = map_samples_to_columns(owned_samples, canvas.width(), x_max_s);
+                          draw_transfer_series(canvas, cols, y_max, palette, theme, true, is_active, frame, use_color);
+                      });
 
     ftxui::Element chart_area =
         spec.m_samples.empty()
@@ -936,11 +924,15 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
     const std::string dl_lbl =
         model.m_phase == Phase::Download
             ? format_speed(model.m_download_current_mbps)
-            : model.m_download.transform([](const TransferStats& stats) -> std::string { return format_speed(stats.m_mbps); }).value_or("—");
+            : model.m_download
+                  .transform([](const TransferStats& stats) -> std::string { return format_speed(stats.m_mbps); })
+                  .value_or("—");
     const std::string ul_lbl =
         model.m_phase == Phase::Upload
             ? format_speed(model.m_upload_current_mbps)
-            : model.m_upload.transform([](const TransferStats& stats) -> std::string { return format_speed(stats.m_mbps); }).value_or("—");
+            : model.m_upload
+                  .transform([](const TransferStats& stats) -> std::string { return format_speed(stats.m_mbps); })
+                  .value_or("—");
 
     const auto title_el = ftxui::hbox({
         ftxui::text(" "),
@@ -973,12 +965,12 @@ static auto draw_speed_dial(ftxui::Canvas& canvas,
 
     const bool both_empty = model.m_download_samples.empty() && model.m_upload_samples.empty();
     ftxui::Element chart_area =
-        both_empty ? ftxui::dbox({
-                         std::move(plot) | ftxui::flex,
-                         colored_text("awaiting transfer samples...", theme.m_muted, use_color) | ftxui::dim |
-                             ftxui::center,
-                     })
-                   : (std::move(plot) | ftxui::flex);
+        both_empty
+            ? ftxui::dbox({
+                  std::move(plot) | ftxui::flex,
+                  colored_text("awaiting transfer samples...", theme.m_muted, use_color) | ftxui::dim | ftxui::center,
+              })
+            : (std::move(plot) | ftxui::flex);
 
     auto content = ftxui::vbox({
         ftxui::hbox({
@@ -1030,8 +1022,8 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
     for (std::size_t idx = 0; idx < spec.m_rtts.size(); ++idx) {
         const double rtt = span_at(spec.m_rtts, idx);
         const double x_frac = (static_cast<double>(idx) + HALF) / static_cast<double>(spec.m_slots);
-        const int col_x = std::clamp(static_cast<int>(std::llround(x_frac * static_cast<double>(width - 1))), 0,
-                                     width - 1);
+        const int col_x =
+            std::clamp(static_cast<int>(std::llround(x_frac * static_cast<double>(width - 1))), 0, width - 1);
         const int col_y = value_to_y(rtt, spec.m_y_max, height);
         const auto bar_col = rtt_bar_color(rtt, spec.m_avg_ms, theme);
         for (int delta_x = -bar_half; delta_x <= bar_half; ++delta_x) {
@@ -1070,19 +1062,19 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
     auto rtts = model.m_ping_samples_ms;
     const std::size_t slots = std::max({model.m_pings_total, rtts.size(), std::size_t{1}});
 
-    auto plot = ftxui::canvas(
-        CHART_CANVAS_W, CHART_CANVAS_H,
-        [rtts = std::move(rtts), y_max, avg_ms, theme, slots, use_color](ftxui::Canvas& canvas) -> void {
-            draw_latency_bars(canvas,
-                              LatencyBarSpec{
-                                  .m_rtts = rtts,
-                                  .m_y_max = y_max,
-                                  .m_avg_ms = avg_ms,
-                                  .m_slots = slots,
-                                  .m_use_color = use_color,
-                              },
-                              theme);
-        });
+    auto plot =
+        ftxui::canvas(CHART_CANVAS_W, CHART_CANVAS_H,
+                      [rtts = std::move(rtts), y_max, avg_ms, theme, slots, use_color](ftxui::Canvas& canvas) -> void {
+                          draw_latency_bars(canvas,
+                                            LatencyBarSpec{
+                                                .m_rtts = rtts,
+                                                .m_y_max = y_max,
+                                                .m_avg_ms = avg_ms,
+                                                .m_slots = slots,
+                                                .m_use_color = use_color,
+                                            },
+                                            theme);
+                      });
 
     ftxui::Element chart_area =
         model.m_ping_samples_ms.empty()
@@ -1092,11 +1084,10 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
               })
             : (std::move(plot) | ftxui::flex);
 
-    const std::string foot_text =
-        model.m_ping_samples_ms.empty()
-            ? std::format("probes {}/{}", model.m_pings_sent, model.m_pings_total)
-            : std::format("probes {}/{} · last {:.1f} ms · avg {:.1f} ms", model.m_pings_sent, model.m_pings_total,
-                          model.m_ping_samples_ms.back(), avg_ms);
+    const std::string foot_text = model.m_ping_samples_ms.empty()
+                                      ? std::format("probes {}/{}", model.m_pings_sent, model.m_pings_total)
+                                      : std::format("probes {}/{} · last {:.1f} ms · avg {:.1f} ms", model.m_pings_sent,
+                                                    model.m_pings_total, model.m_ping_samples_ms.back(), avg_ms);
 
     auto content = ftxui::vbox({
         ftxui::hbox({
@@ -1177,13 +1168,14 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
     for (std::size_t idx = 0; idx < bins.size(); ++idx) {
         const std::size_t count = bins.at(idx);
         const double frac = max_count == 0 ? 0.0 : static_cast<double>(count) / static_cast<double>(max_count);
-        const auto block_idx = std::min(
-            HISTOGRAM_BLOCKS.size() - 1,
-            static_cast<std::size_t>(std::llround(frac * static_cast<double>(HISTOGRAM_BLOCKS.size() - 1))));
+        const auto block_idx =
+            std::min(HISTOGRAM_BLOCKS.size() - 1,
+                     static_cast<std::size_t>(std::llround(frac * static_cast<double>(HISTOGRAM_BLOCKS.size() - 1))));
         const std::string_view glyph = count == 0 ? "·" : HISTOGRAM_BLOCKS.at(block_idx);
         const float heat = bins.size() > 1 ? static_cast<float>(idx) / static_cast<float>(bins.size() - 1) : 0.0F;
-        const auto bar_col =
-            count == 0 ? theme.m_grid : interpolate_triple(heat, theme.m_ping_fast, theme.m_ping_mid, theme.m_ping_high);
+        const auto bar_col = count == 0
+                                 ? theme.m_grid
+                                 : interpolate_triple(heat, theme.m_ping_fast, theme.m_ping_mid, theme.m_ping_high);
         hist_cells.push_back(colored_text(glyph, bar_col, use_color));
     }
     hist_cells.push_back(colored_text(std::format("  {}/{} ok", lat.m_received, lat.m_sent), theme.m_muted, use_color));
@@ -1264,8 +1256,8 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
     return ftxui::hbox({
         ftxui::hbox(std::move(step_items)),
         ftxui::text("   "),
-        ftxui::gauge(static_cast<float>(prog)) | maybe_gradient(progress_gradient_for(model.m_phase, theme), use_color) |
-            ftxui::flex,
+        ftxui::gauge(static_cast<float>(prog)) |
+            maybe_gradient(progress_gradient_for(model.m_phase, theme), use_color) | ftxui::flex,
         ftxui::text(std::format(" {:3.0f}%", prog * PERCENT_SCALE)) | ftxui::bold,
     });
 }
@@ -1297,7 +1289,8 @@ auto render_tui(const Model& model) -> ftxui::Element {
     const double dl_shown =
         model.m_phase == Phase::Download
             ? model.m_download_current_mbps
-            : model.m_download.transform([](const TransferStats& stats) -> double { return stats.m_mbps; }).value_or(0.0);
+            : model.m_download.transform([](const TransferStats& stats) -> double { return stats.m_mbps; })
+                  .value_or(0.0);
     const double dl_peak =
         std::max(model.m_download ? model.m_download->m_peak_mbps : 0.0, model.m_download_current_mbps);
     const bool dl_has =
@@ -1308,47 +1301,45 @@ auto render_tui(const Model& model) -> ftxui::Element {
             ? model.m_upload_current_mbps
             : model.m_upload.transform([](const TransferStats& stats) -> double { return stats.m_mbps; }).value_or(0.0);
     const double ul_peak = std::max(model.m_upload ? model.m_upload->m_peak_mbps : 0.0, model.m_upload_current_mbps);
-    const bool ul_has =
-        model.m_upload.has_value() || model.m_phase == Phase::Upload || !model.m_upload_samples.empty();
+    const bool ul_has = model.m_upload.has_value() || model.m_phase == Phase::Upload || !model.m_upload_samples.empty();
 
     const double phase_s = static_cast<double>(std::max<std::int64_t>(1, model.m_config.m_phase_duration.count()));
 
-    ftxui::Element graphs =
-        model.m_graph_mode == GraphMode::Overlay
-            ? render_overlay_chart_card(model, theme)
-            : (ftxui::hbox({
-                   render_transfer_chart_card(
-                       TransferChartSpec{
-                           .m_title = "DOWNLOAD",
-                           .m_empty_label = "awaiting download samples...",
-                           .m_samples = model.m_download_samples,
-                           .m_stats = model.m_download,
-                           .m_current_mbps = model.m_download_current_mbps,
-                           .m_elapsed_s = model.m_download_elapsed_s,
-                           .m_phase_duration_s = phase_s,
-                           .m_is_active = model.m_phase == Phase::Download,
-                           .m_frame = model.m_frame,
-                           .m_palette = download_palette(theme),
-                           .m_use_color = use_color,
-                       },
-                       theme),
-                   render_transfer_chart_card(
-                       TransferChartSpec{
-                           .m_title = "UPLOAD",
-                           .m_empty_label = "awaiting upload samples...",
-                           .m_samples = model.m_upload_samples,
-                           .m_stats = model.m_upload,
-                           .m_current_mbps = model.m_upload_current_mbps,
-                           .m_elapsed_s = model.m_upload_elapsed_s,
-                           .m_phase_duration_s = phase_s,
-                           .m_is_active = model.m_phase == Phase::Upload,
-                           .m_frame = model.m_frame,
-                           .m_palette = upload_palette(theme),
-                           .m_use_color = use_color,
-                       },
-                       theme),
-               }) |
-               ftxui::flex);
+    ftxui::Element graphs = model.m_graph_mode == GraphMode::Overlay
+                                ? render_overlay_chart_card(model, theme)
+                                : (ftxui::hbox({
+                                       render_transfer_chart_card(
+                                           TransferChartSpec{
+                                               .m_title = "DOWNLOAD",
+                                               .m_empty_label = "awaiting download samples...",
+                                               .m_samples = model.m_download_samples,
+                                               .m_stats = model.m_download,
+                                               .m_current_mbps = model.m_download_current_mbps,
+                                               .m_elapsed_s = model.m_download_elapsed_s,
+                                               .m_phase_duration_s = phase_s,
+                                               .m_is_active = model.m_phase == Phase::Download,
+                                               .m_frame = model.m_frame,
+                                               .m_palette = download_palette(theme),
+                                               .m_use_color = use_color,
+                                           },
+                                           theme),
+                                       render_transfer_chart_card(
+                                           TransferChartSpec{
+                                               .m_title = "UPLOAD",
+                                               .m_empty_label = "awaiting upload samples...",
+                                               .m_samples = model.m_upload_samples,
+                                               .m_stats = model.m_upload,
+                                               .m_current_mbps = model.m_upload_current_mbps,
+                                               .m_elapsed_s = model.m_upload_elapsed_s,
+                                               .m_phase_duration_s = phase_s,
+                                               .m_is_active = model.m_phase == Phase::Upload,
+                                               .m_frame = model.m_frame,
+                                               .m_palette = upload_palette(theme),
+                                               .m_use_color = use_color,
+                                           },
+                                           theme),
+                                   }) |
+                                   ftxui::flex);
 
     const std::string_view mode_label = model.m_graph_mode == GraphMode::Split ? "Split" : "Overlay";
     const std::string host = truncate_utf8(endpoint_host(model.m_config.m_endpoint), HOST_MAX_CHARS);

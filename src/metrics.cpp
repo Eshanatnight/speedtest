@@ -335,7 +335,9 @@ auto dial_ceiling_mbps(double peak_mbps) noexcept -> double {
     return nice_axis_max(peak_mbps);
 }
 
-auto speed_gauge_ratio(double mbps) noexcept -> double { return speed_gauge_ratio(mbps, DEFAULT_DIAL_CEILING_MBPS); }
+auto speed_gauge_ratio(double mbps) noexcept -> double {
+    return speed_gauge_ratio(mbps, DEFAULT_DIAL_CEILING_MBPS);
+}
 
 auto speed_gauge_ratio(double mbps, double ceiling_mbps) noexcept -> double {
     if (!std::isfinite(mbps) || mbps <= 0.0 || !std::isfinite(ceiling_mbps) || ceiling_mbps <= 0.0) {
