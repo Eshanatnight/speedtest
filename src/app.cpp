@@ -9,12 +9,19 @@
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/screen_interactive.hpp>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <print>
@@ -25,22 +32,49 @@ namespace speedtest {
 namespace {
 
 [[nodiscard]] bool is_tty_stdin() noexcept {
+#ifdef _WIN32
+    return ::_isatty(::_fileno(stdin)) == 1;
+#else
     return ::isatty(STDIN_FILENO) == 1;
+#endif
 }
 
 [[nodiscard]] bool is_tty_stdout() noexcept {
+#ifdef _WIN32
+    return ::_isatty(::_fileno(stdout)) == 1;
+#else
     return ::isatty(STDOUT_FILENO) == 1;
+#endif
 }
 
 [[nodiscard]] bool is_tty_stderr() noexcept {
+#ifdef _WIN32
+    return ::_isatty(::_fileno(stderr)) == 1;
+#else
     return ::isatty(STDERR_FILENO) == 1;
+#endif
 }
 
-void write_all(int fd, std::string_view data) noexcept {
+void write_stderr(std::string_view data) noexcept {
+#ifdef _WIN32
+    const int fd = ::_fileno(stderr);
     const char* ptr = data.data();
     std::size_t remaining = data.size();
     while (remaining > 0) {
-        const ssize_t written = ::write(fd, ptr, remaining);
+        const auto chunk = static_cast<unsigned int>(
+            std::min<std::size_t>(remaining, static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        const int written = ::_write(fd, ptr, chunk);
+        if (written <= 0) {
+            return;
+        }
+        ptr += written;
+        remaining -= static_cast<std::size_t>(written);
+    }
+#else
+    const char* ptr = data.data();
+    std::size_t remaining = data.size();
+    while (remaining > 0) {
+        const ssize_t written = ::write(STDERR_FILENO, ptr, remaining);
         if (written < 0) {
             if (errno == EINTR) {
                 continue;
@@ -50,6 +84,7 @@ void write_all(int fd, std::string_view data) noexcept {
         ptr += written;
         remaining -= static_cast<std::size_t>(written);
     }
+#endif
 }
 
 [[nodiscard]] bool resolve_color(ColorPolicy policy, bool tty) noexcept {
@@ -80,7 +115,7 @@ void write_all(int fd, std::string_view data) noexcept {
         if (show_progress) {
             model = update(std::move(model), TickMsg{.m_frame = ++frame});
             const auto line = "\r\x1b[2K" + render_cli_progress(model);
-            write_all(STDERR_FILENO, line);
+            write_stderr(line);
         }
     };
 
@@ -88,7 +123,7 @@ void write_all(int fd, std::string_view data) noexcept {
     const auto result = run_speedtest(options.m_config, emit, stop_source.get_token());
 
     if (show_progress) {
-        write_all(STDERR_FILENO, "\r\x1b[2K");
+        write_stderr("\r\x1b[2K");
     }
 
     if (!result) {
@@ -119,10 +154,10 @@ void execute_worker(
         try {
             post_msg(TestFailedMsg{.m_error = AppError{.m_kind = ErrorKind::Internal, .m_message = ex.what()}});
         } catch (...) {
-            write_all(STDERR_FILENO, "speedtest worker failed to report exception\n");
+            write_stderr("speedtest worker failed to report exception\n");
         }
     } catch (...) {
-        write_all(STDERR_FILENO, "speedtest worker terminated by unknown exception\n");
+        write_stderr("speedtest worker terminated by unknown exception\n");
     }
 }
 

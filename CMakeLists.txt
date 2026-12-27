@@ -27,7 +27,12 @@ set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING_SAVED ${BUILD_TESTING})
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(HTTP_ONLY ON CACHE BOOL "" FORCE)
-set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
+if(WIN32)
+    set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
+    set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
+else()
+    set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
+endif()
 set(CURL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
 set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
 set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
@@ -61,32 +66,43 @@ endif()
 
 # --- Project targets ---
 
-set(SPEEDTEST_WARNINGS
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Wshadow
-    -Wnon-virtual-dtor
-    -Wold-style-cast
-    -Wcast-align
-    -Wunused
-    -Woverloaded-virtual
-    -Wconversion
-    -Wsign-conversion
-    -Wdouble-promotion
-    -Wmisleading-indentation
-    -Wnull-dereference
-    -Wformat=2
-    -Wimplicit-fallthrough
-)
+if(MSVC)
+    set(SPEEDTEST_WARNINGS
+        /W4
+        /permissive-
+        /utf-8
+    )
+    if(SPEEDTEST_WERROR)
+        list(APPEND SPEEDTEST_WARNINGS /WX)
+    endif()
+else()
+    set(SPEEDTEST_WARNINGS
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wshadow
+        -Wnon-virtual-dtor
+        -Wold-style-cast
+        -Wcast-align
+        -Wunused
+        -Woverloaded-virtual
+        -Wconversion
+        -Wsign-conversion
+        -Wdouble-promotion
+        -Wmisleading-indentation
+        -Wnull-dereference
+        -Wformat=2
+        -Wimplicit-fallthrough
+    )
 
-if(SPEEDTEST_WERROR)
-    list(APPEND SPEEDTEST_WARNINGS -Werror)
-endif()
+    if(SPEEDTEST_WERROR)
+        list(APPEND SPEEDTEST_WARNINGS -Werror)
+    endif()
 
-if(SPEEDTEST_ENABLE_SANITIZERS)
-    set(SPEEDTEST_SANITIZER_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
-    set(SPEEDTEST_SANITIZER_LINKS -fsanitize=address,undefined)
+    if(SPEEDTEST_ENABLE_SANITIZERS)
+        set(SPEEDTEST_SANITIZER_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+        set(SPEEDTEST_SANITIZER_LINKS -fsanitize=address,undefined)
+    endif()
 endif()
 
 add_library(speedtest_core STATIC
@@ -97,6 +113,9 @@ add_library(speedtest_core STATIC
 )
 
 target_include_directories(speedtest_core PUBLIC src)
+if(WIN32)
+    target_compile_definitions(speedtest_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 target_compile_features(speedtest_core PUBLIC cxx_std_23)
 set_target_properties(speedtest_core PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(speedtest_core PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
