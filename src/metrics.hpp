@@ -17,18 +17,13 @@ namespace speedtest {
     return (static_cast<double>(bytes) * 8.0) / (seconds * 1'000'000.0);
 }
 
-[[nodiscard]] std::optional<LatencyStats> compute_latency_stats(
-    std::span<const double> rtts_ms,
-    std::size_t sent_count);
+[[nodiscard]] std::optional<LatencyStats> compute_latency_stats(std::span<const double> rtts_ms,
+                                                                std::size_t sent_count);
 
-[[nodiscard]] TransferStats compute_transfer_stats(
-    std::span<const TransferSample> samples,
-    std::uint64_t total_bytes,
-    double total_elapsed_s);
+[[nodiscard]] TransferStats
+compute_transfer_stats(std::span<const TransferSample> samples, std::uint64_t total_bytes, double total_elapsed_s);
 
-[[nodiscard]] std::vector<double> resample_sparkline(
-    std::span<const double> values,
-    std::size_t width);
+[[nodiscard]] std::vector<double> resample_sparkline(std::span<const double> values, std::size_t width);
 
 [[nodiscard]] std::string format_speed(double mbps);
 [[nodiscard]] std::string format_bytes(std::uint64_t bytes);

@@ -52,15 +52,22 @@ jobs:
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
+          . /etc/os-release
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl gnupg
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang \
+            clang-23 \
             cmake \
-            libc++-dev \
-            libc++abi-dev \
+            libc++-23-dev \
+            libc++abi-23-dev \
+            libclang-rt-23-dev \
             libssl-dev \
             ninja-build \
             pkg-config
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
           echo "CXXFLAGS=-stdlib=libc++" >> "$GITHUB_ENV"
 
       - name: Install dependencies (macOS)

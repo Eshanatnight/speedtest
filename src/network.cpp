@@ -143,10 +143,8 @@ void apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) {
     curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
 }
 
-[[nodiscard]] Result<std::string> fetch_small_get(
-    const SpeedTestConfig& config,
-    const std::string& url,
-    const std::stop_token& stop_token) {
+[[nodiscard]] Result<std::string>
+fetch_small_get(const SpeedTestConfig& config, const std::string& url, const std::stop_token& stop_token) {
     if (stop_token.stop_requested()) {
         return std::unexpected(AppError{.m_kind = ErrorKind::Cancelled, .m_message = "Cancelled"});
     }
@@ -193,10 +191,8 @@ void apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) {
     return meta;
 }
 
-[[nodiscard]] Result<std::optional<LatencyStats>> measure_latency(
-    const SpeedTestConfig& config,
-    const EmitFn& emit,
-    const std::stop_token& stop_token) {
+[[nodiscard]] Result<std::optional<LatencyStats>>
+measure_latency(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token) {
     emit(PhaseChangedMsg{.m_phase = Phase::Ping});
 
     CurlEasy easy{curl_easy_init()};
@@ -233,7 +229,8 @@ void apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) {
             curl_easy_getinfo(easy.get(), CURLINFO_STARTTRANSFER_TIME_T, &starttransfer_us);
             if (starttransfer_us >= pretransfer_us && starttransfer_us > 0) {
                 double sample = static_cast<double>(starttransfer_us - pretransfer_us) / 1000.0;
-                if (timing.m_server_duration_ms && *timing.m_server_duration_ms > 0.0 && *timing.m_server_duration_ms < sample) {
+                if (timing.m_server_duration_ms && *timing.m_server_duration_ms > 0.0 &&
+                    *timing.m_server_duration_ms < sample) {
                     sample -= *timing.m_server_duration_ms;
                 }
                 rtt_ms = sample;
@@ -260,13 +257,12 @@ void configure_download_handle(DownloadStreamState& stream, const SpeedTestConfi
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_TIMEOUT, static_cast<long>(config.m_phase_duration.count() + 10));
 }
 
-void drain_completed_downloads(
-    CURLM* multi,
-    const SpeedTestConfig& config,
-    double elapsed_s,
-    double target_s,
-    int& still_running,
-    std::optional<std::string>& first_error) {
+void drain_completed_downloads(CURLM* multi,
+                               const SpeedTestConfig& config,
+                               double elapsed_s,
+                               double target_s,
+                               int& still_running,
+                               std::optional<std::string>& first_error) {
     CURLMsg* msg = nullptr;
     int msgs_left = 0;
     while ((msg = curl_multi_info_read(multi, &msgs_left)) != nullptr) {
@@ -288,15 +284,14 @@ void drain_completed_downloads(
     }
 }
 
-[[nodiscard]] Result<TransferStats> measure_download(
-    const SpeedTestConfig& config,
-    const EmitFn& emit,
-    const std::stop_token& stop_token) {
+[[nodiscard]] Result<TransferStats>
+measure_download(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token) {
     emit(PhaseChangedMsg{.m_phase = Phase::Download});
 
     CurlMulti multi{curl_multi_init()};
     if (!multi) {
-        return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL multi handle"});
+        return std::unexpected(
+            AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL multi handle"});
     }
 
     std::vector<std::unique_ptr<DownloadStreamState>> streams;
@@ -305,7 +300,8 @@ void drain_completed_downloads(
         auto stream = std::make_unique<DownloadStreamState>();
         stream->m_handle.reset(curl_easy_init());
         if (!stream->m_handle) {
-            return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize download handle"});
+            return std::unexpected(
+                AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize download handle"});
         }
         stream->m_url = std::format("{}/__down?bytes={}", stream_base_url(config, i), config.m_download_chunk_bytes);
         configure_download_handle(*stream, config);
@@ -388,10 +384,7 @@ void drain_completed_downloads(
     return compute_transfer_stats(samples, final_bytes, final_elapsed_s);
 }
 
-void configure_upload_handle(
-    UploadStreamState& stream,
-    const SpeedTestConfig& config,
-    curl_slist* headers) {
+void configure_upload_handle(UploadStreamState& stream, const SpeedTestConfig& config, curl_slist* headers) {
     stream.m_chunk_remaining = stream.m_chunk_size;
     curl_easy_reset(stream.m_handle.get());
     apply_common_easy_opts(stream.m_handle.get(), config);
@@ -406,14 +399,13 @@ void configure_upload_handle(
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_TIMEOUT, static_cast<long>(config.m_phase_duration.count() + 10));
 }
 
-void drain_completed_uploads(
-    CURLM* multi,
-    const SpeedTestConfig& config,
-    curl_slist* headers,
-    double elapsed_s,
-    double target_s,
-    int& still_running,
-    std::optional<std::string>& first_error) {
+void drain_completed_uploads(CURLM* multi,
+                             const SpeedTestConfig& config,
+                             curl_slist* headers,
+                             double elapsed_s,
+                             double target_s,
+                             int& still_running,
+                             std::optional<std::string>& first_error) {
     CURLMsg* msg = nullptr;
     int msgs_left = 0;
     while ((msg = curl_multi_info_read(multi, &msgs_left)) != nullptr) {
@@ -435,15 +427,14 @@ void drain_completed_uploads(
     }
 }
 
-[[nodiscard]] Result<TransferStats> measure_upload(
-    const SpeedTestConfig& config,
-    const EmitFn& emit,
-    const std::stop_token& stop_token) {
+[[nodiscard]] Result<TransferStats>
+measure_upload(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token) {
     emit(PhaseChangedMsg{.m_phase = Phase::Upload});
 
     CurlMulti multi{curl_multi_init()};
     if (!multi) {
-        return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL multi handle"});
+        return std::unexpected(
+            AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL multi handle"});
     }
 
     CurlSlist headers{curl_slist_append(nullptr, "Content-Type: application/octet-stream")};
@@ -455,7 +446,8 @@ void drain_completed_uploads(
         auto stream = std::make_unique<UploadStreamState>();
         stream->m_handle.reset(curl_easy_init());
         if (!stream->m_handle) {
-            return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize upload handle"});
+            return std::unexpected(
+                AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize upload handle"});
         }
         stream->m_chunk_size = config.m_upload_chunk_bytes;
         stream->m_url = std::format("{}/__up?bytes={}", stream_base_url(config, i), stream->m_chunk_size);
@@ -549,10 +541,7 @@ CurlGlobalGuard::~CurlGlobalGuard() {
     curl_global_cleanup();
 }
 
-Result<TestResult> run_speedtest(
-    const SpeedTestConfig& config,
-    const EmitFn& emit,
-    const std::stop_token& stop_token) {
+Result<TestResult> run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token) {
     emit(PhaseChangedMsg{.m_phase = Phase::Metadata});
     const Metadata meta = fetch_metadata(config, stop_token);
     if (stop_token.stop_requested()) {

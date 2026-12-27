@@ -23,11 +23,8 @@ constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
     return sv;
 }
 
-[[nodiscard]] Result<std::size_t> parse_bounded_size(
-    std::string_view text,
-    std::string_view name,
-    std::size_t min_val,
-    std::size_t max_val) {
+[[nodiscard]] Result<std::size_t>
+parse_bounded_size(std::string_view text, std::string_view name, std::size_t min_val, std::size_t max_val) {
     std::size_t value = 0;
     const auto* begin = text.data();
     const auto* end = text.data() + text.size();
@@ -35,7 +32,8 @@ constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
     if (ec != std::errc{} || ptr != end) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
-            .m_message = std::format("Invalid value '{}' for {} (expected integer in [{}, {}])", text, name, min_val, max_val),
+            .m_message =
+                std::format("Invalid value '{}' for {} (expected integer in [{}, {}])", text, name, min_val, max_val),
         });
     }
     if (value < min_val || value > max_val) {
@@ -47,10 +45,8 @@ constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
     return value;
 }
 
-[[nodiscard]] Result<std::string_view> take_value(
-    std::span<const std::string_view> args,
-    std::size_t& idx,
-    std::string_view flag) {
+[[nodiscard]] Result<std::string_view>
+take_value(std::span<const std::string_view> args, std::size_t& idx, std::string_view flag) {
     if (idx + 1 >= args.size()) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
@@ -73,7 +69,8 @@ struct JsonKey {
 };
 
 void skip_json_ws(std::string_view& rest) noexcept {
-    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t' || rest.front() == '\r' || rest.front() == '\n')) {
+    while (!rest.empty() &&
+           (rest.front() == ' ' || rest.front() == '\t' || rest.front() == '\r' || rest.front() == '\n')) {
         rest.remove_prefix(1);
     }
 }
@@ -221,11 +218,10 @@ struct CliParseState {
     return {};
 }
 
-[[nodiscard]] Result<void> parse_cli_value_option(
-    std::string_view arg,
-    std::span<const std::string_view> args,
-    std::size_t& idx,
-    CliParseState& state) {
+[[nodiscard]] Result<void> parse_cli_value_option(std::string_view arg,
+                                                  std::span<const std::string_view> args,
+                                                  std::size_t& idx,
+                                                  CliParseState& state) {
     if (arg == "--pings") {
         const auto parsed = take_value(args, idx, arg).and_then([](std::string_view v) {
             return parse_bounded_size(v, "--pings", 1, 50);
@@ -273,11 +269,8 @@ struct CliParseState {
     });
 }
 
-[[nodiscard]] Result<void> parse_cli_arg(
-    std::string_view arg,
-    std::span<const std::string_view> args,
-    std::size_t& idx,
-    CliParseState& state) {
+[[nodiscard]] Result<void>
+parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std::size_t& idx, CliParseState& state) {
     if (arg == "-h" || arg == "--help") {
         return set_cli_mode(state, OutputMode::Help);
     }
@@ -419,32 +412,30 @@ std::optional<double> parse_server_timing_ms(std::string_view header_line) {
 }
 
 std::string format_help(std::string_view program_name) {
-    return std::format(
-        "Usage: {0} [options]\n"
-        "\n"
-        "Internet speed test CLI & TUI written in functional C++23.\n"
-        "\n"
-        "Modes:\n"
-        "  --cli               Run non-interactive CLI mode (default)\n"
-        "  -t, --tui           Launch interactive live TUI mode\n"
-        "  --json              Emit final result as JSON to stdout\n"
-        "\n"
-        "Options:\n"
-        "  --quick             Quick preset (5 pings, 2 streams, 4s per phase)\n"
-        "  --pings <1..50>     Number of latency probes (default: 10)\n"
-        "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
-        "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
-        "  --endpoint <url>    Base URL (default: {1})\n"
-        "  --color             Force ANSI colors\n"
-        "  --no-color          Disable ANSI colors\n"
-        "  -v, --version       Show version\n"
-        "  -h, --help          Show this help\n"
-        "\n"
-        "TUI controls:\n"
-        "  r / Enter           Rerun speed test\n"
-        "  q / Esc / Ctrl+C    Quit\n",
-        program_name.empty() ? "speedtest" : program_name,
-        DEFAULT_ENDPOINT);
+    return std::format("Usage: {0} [options]\n"
+                       "\n"
+                       "Internet speed test CLI & TUI written in functional C++23.\n"
+                       "\n"
+                       "Modes:\n"
+                       "  --cli               Run non-interactive CLI mode (default)\n"
+                       "  -t, --tui           Launch interactive live TUI mode\n"
+                       "  --json              Emit final result as JSON to stdout\n"
+                       "\n"
+                       "Options:\n"
+                       "  --quick             Quick preset (5 pings, 2 streams, 4s per phase)\n"
+                       "  --pings <1..50>     Number of latency probes (default: 10)\n"
+                       "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
+                       "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
+                       "  --endpoint <url>    Base URL (default: {1})\n"
+                       "  --color             Force ANSI colors\n"
+                       "  --no-color          Disable ANSI colors\n"
+                       "  -v, --version       Show version\n"
+                       "  -h, --help          Show this help\n"
+                       "\n"
+                       "TUI controls:\n"
+                       "  r / Enter           Rerun speed test\n"
+                       "  q / Esc / Ctrl+C    Quit\n",
+                       program_name.empty() ? "speedtest" : program_name, DEFAULT_ENDPOINT);
 }
 
 } // namespace speedtest

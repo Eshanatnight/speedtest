@@ -20,9 +20,7 @@ public:
 
 using EmitFn = std::function<void(Msg)>;
 
-[[nodiscard]] Result<TestResult> run_speedtest(
-    const SpeedTestConfig& config,
-    const EmitFn& emit,
-    const std::stop_token& stop_token);
+[[nodiscard]] Result<TestResult>
+run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token);
 
 } // namespace speedtest

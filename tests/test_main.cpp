@@ -19,13 +19,12 @@ using namespace speedtest;
 
 namespace {
 
-Metadata make_metadata(
-    std::string ip = {},
-    std::string isp = {},
-    std::string city = {},
-    std::string region = {},
-    std::string country = {},
-    std::string colo = {}) {
+Metadata make_metadata(std::string ip = {},
+                       std::string isp = {},
+                       std::string city = {},
+                       std::string region = {},
+                       std::string country = {},
+                       std::string colo = {}) {
     return Metadata{
         .m_ip = std::move(ip),
         .m_isp = std::move(isp),
@@ -51,8 +50,8 @@ TEST_CASE("parse_cli handles defaults, modes, and quick overrides", "[parse]") {
     CHECK(def->m_config.m_stream_count == 4);
     CHECK(def->m_config.m_phase_duration.count() == 8);
 
-    const std::vector<std::string_view> tui_args{
-        "--tui", "--quick", "--pings", "7", "--endpoint", "https://example.com//"};
+    const std::vector<std::string_view> tui_args{"--tui", "--quick",    "--pings",
+                                                 "7",     "--endpoint", "https://example.com//"};
     const auto tui = parse_cli(tui_args);
     REQUIRE(tui.has_value());
     CHECK(tui->m_mode == OutputMode::Tui);
@@ -86,11 +85,10 @@ TEST_CASE("parse_cli rejects invalid options and values", "[parse]") {
 }
 
 TEST_CASE("metadata and server-timing parsers extract fields safely", "[parse]") {
-    constexpr std::string_view TRACE =
-        "fl=123f\n"
-        "ip=203.0.113.42\n"
-        "colo=BOM\n"
-        "loc=IN\n";
+    constexpr std::string_view TRACE = "fl=123f\n"
+                                       "ip=203.0.113.42\n"
+                                       "colo=BOM\n"
+                                       "loc=IN\n";
     const auto trace = parse_trace(TRACE);
     CHECK(trace.m_ip == "203.0.113.42");
     CHECK(trace.m_colo == "BOM");
@@ -168,17 +166,18 @@ TEST_CASE("formatting and JSON serialization handle units and escaping", "[metri
 
     const TestResult res{
         .m_metadata = make_metadata("203.0.113.1", "Test ISP", "Pune", "", "IN", "BOM"),
-        .m_latency = LatencyStats{
-            .m_min_ms = 5.0,
-            .m_avg_ms = 8.0,
-            .m_median_ms = 7.5,
-            .m_p95_ms = 11.0,
-            .m_max_ms = 12.0,
-            .m_jitter_ms = 1.5,
-            .m_sent = 10,
-            .m_received = 10,
-            .m_packet_loss_pct = 0.0,
-        },
+        .m_latency =
+            LatencyStats{
+                .m_min_ms = 5.0,
+                .m_avg_ms = 8.0,
+                .m_median_ms = 7.5,
+                .m_p95_ms = 11.0,
+                .m_max_ms = 12.0,
+                .m_jitter_ms = 1.5,
+                .m_sent = 10,
+                .m_received = 10,
+                .m_packet_loss_pct = 0.0,
+            },
         .m_download = TransferStats{.m_mbps = 250.5, .m_peak_mbps = 280.0, .m_bytes = 100'000'000, .m_elapsed_s = 4.0},
         .m_upload = TransferStats{.m_mbps = 95.25, .m_peak_mbps = 110.0, .m_bytes = 40'000'000, .m_elapsed_s = 4.0},
         .m_endpoint = "https://speed.cloudflare.com",
@@ -212,16 +211,16 @@ TEST_CASE("Elm update transitions model deterministically", "[state]") {
     CHECK(m.m_latency->m_packet_loss_pct == Approx(50.0));
 
     m = update(std::move(m), DownloadProgressedMsg{
-        .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 12'500'000, .m_mbps = 100.0},
-        .m_progress = 0.5,
-    });
+                                 .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 12'500'000, .m_mbps = 100.0},
+                                 .m_progress = 0.5,
+                             });
     CHECK(m.m_phase == Phase::Download);
     CHECK(m.m_download_progress == Approx(0.5));
 
     m = update(std::move(m), UploadProgressedMsg{
-        .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 6'250'000, .m_mbps = 50.0},
-        .m_progress = 0.25,
-    });
+                                 .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 6'250'000, .m_mbps = 50.0},
+                                 .m_progress = 0.25,
+                             });
     CHECK(m.m_phase == Phase::Upload);
 
     m = update(std::move(m), RestartRequestedMsg{});
@@ -240,17 +239,17 @@ TEST_CASE("Elm update transitions model deterministically", "[state]") {
 
 TEST_CASE("FTXUI render_tui outputs expected sections and error banner", "[view]") {
     auto m = initial_model(SpeedTestConfig{}, TerminalSize{.m_cols = 96, .m_rows = 30}, false);
-    m = update(std::move(m), MetadataReceivedMsg{
-        .m_metadata = make_metadata("203.0.113.9", "FastNet", "Delhi", "", "IN", "DEL")});
+    m = update(std::move(m),
+               MetadataReceivedMsg{.m_metadata = make_metadata("203.0.113.9", "FastNet", "Delhi", "", "IN", "DEL")});
     m = update(std::move(m), PingSampledMsg{.m_rtt_ms = 11.5, .m_sequence = 1, .m_total = 10});
     m = update(std::move(m), DownloadProgressedMsg{
-        .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 12'000'000, .m_mbps = 96.0},
-        .m_progress = 0.5,
-    });
+                                 .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 12'000'000, .m_mbps = 96.0},
+                                 .m_progress = 0.5,
+                             });
     m = update(std::move(m), UploadProgressedMsg{
-        .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 5'000'000, .m_mbps = 40.0},
-        .m_progress = 0.5,
-    });
+                                 .m_sample = {.m_elapsed_s = 1.0, .m_bytes = 5'000'000, .m_mbps = 40.0},
+                                 .m_progress = 0.5,
+                             });
     m = update(std::move(m), TestFailedMsg{.m_error = {.m_kind = ErrorKind::Network, .m_message = "sample error"}});
 
     auto doc = render_tui(m);

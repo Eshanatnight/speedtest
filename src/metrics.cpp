@@ -25,12 +25,9 @@ namespace {
 
 } // namespace
 
-std::optional<LatencyStats> compute_latency_stats(
-    std::span<const double> rtts_ms,
-    std::size_t sent_count) {
-    auto valid = rtts_ms
-        | std::views::filter([](double x) { return std::isfinite(x) && x >= 0.0; })
-        | std::ranges::to<std::vector>();
+std::optional<LatencyStats> compute_latency_stats(std::span<const double> rtts_ms, std::size_t sent_count) {
+    auto valid = rtts_ms | std::views::filter([](double x) { return std::isfinite(x) && x >= 0.0; }) |
+                 std::ranges::to<std::vector>();
 
     if (valid.empty()) {
         return std::nullopt;
@@ -38,20 +35,18 @@ std::optional<LatencyStats> compute_latency_stats(
 
     const std::size_t received = valid.size();
     const std::size_t effective_sent = std::max(sent_count, received);
-    const double loss_pct = effective_sent == 0
-        ? 0.0
-        : (static_cast<double>(effective_sent - received) * 100.0) / static_cast<double>(effective_sent);
+    const double loss_pct = effective_sent == 0 ? 0.0
+                                                : (static_cast<double>(effective_sent - received) * 100.0) /
+                                                      static_cast<double>(effective_sent);
 
     const double jitter_ms = received < 2
-        ? 0.0
-        : std::ranges::fold_left(
-              std::views::iota(std::size_t{1}, received)
-                  | std::views::transform([&valid](std::size_t i) {
-                        return std::abs(valid.at(i) - valid.at(i - 1));
-                    }),
-              0.0,
-              std::plus<>{})
-              / static_cast<double>(received - 1);
+                                 ? 0.0
+                                 : std::ranges::fold_left(std::views::iota(std::size_t{1}, received) |
+                                                              std::views::transform([&valid](std::size_t i) {
+                                                                  return std::abs(valid.at(i) - valid.at(i - 1));
+                                                              }),
+                                                          0.0, std::plus<>{}) /
+                                       static_cast<double>(received - 1);
 
     const double sum = std::ranges::fold_left(valid, 0.0, std::plus<>{});
     const double avg = sum / static_cast<double>(received);
@@ -70,10 +65,8 @@ std::optional<LatencyStats> compute_latency_stats(
     };
 }
 
-TransferStats compute_transfer_stats(
-    std::span<const TransferSample> samples,
-    std::uint64_t total_bytes,
-    double total_elapsed_s) {
+TransferStats
+compute_transfer_stats(std::span<const TransferSample> samples, std::uint64_t total_bytes, double total_elapsed_s) {
     const double overall_mbps = compute_mbps(total_bytes, total_elapsed_s);
     if (samples.empty()) {
         return TransferStats{
@@ -90,11 +83,10 @@ TransferStats compute_transfer_stats(
     // Exclude the initial TCP slow-start warmup (first 20% of duration, capped at 1.5s)
     // when enough steady-state window remains.
     const double warmup_cutoff_s = std::min(1.5, total_elapsed_s * 0.20);
-    const auto steady = samples
-        | std::views::filter([warmup_cutoff_s](const TransferSample& s) {
-              return s.m_elapsed_s >= warmup_cutoff_s && std::isfinite(s.m_mbps);
-          })
-        | std::ranges::to<std::vector>();
+    const auto steady = samples | std::views::filter([warmup_cutoff_s](const TransferSample& s) {
+                            return s.m_elapsed_s >= warmup_cutoff_s && std::isfinite(s.m_mbps);
+                        }) |
+                        std::ranges::to<std::vector>();
 
     double measured_mbps = overall_mbps;
     if (steady.size() >= 2) {
@@ -119,23 +111,20 @@ std::vector<double> resample_sparkline(std::span<const double> values, std::size
         return {};
     }
     if (values.size() <= width) {
-        return values
-            | std::views::transform([](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; })
-            | std::ranges::to<std::vector>();
+        return values | std::views::transform([](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; }) |
+               std::ranges::to<std::vector>();
     }
 
-    return std::views::iota(std::size_t{0}, width)
-        | std::views::transform([values, width](std::size_t bin) {
-              const std::size_t start = (bin * values.size()) / width;
-              const std::size_t end = std::max(start + 1, ((bin + 1) * values.size()) / width);
-              const auto slice = values.subspan(start, std::min(end, values.size()) - start);
-              const double sum = std::ranges::fold_left(
-                  slice | std::views::transform([](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; }),
-                  0.0,
-                  std::plus<>{});
-              return sum / static_cast<double>(slice.size());
-          })
-        | std::ranges::to<std::vector>();
+    return std::views::iota(std::size_t{0}, width) | std::views::transform([values, width](std::size_t bin) {
+               const std::size_t start = (bin * values.size()) / width;
+               const std::size_t end = std::max(start + 1, ((bin + 1) * values.size()) / width);
+               const auto slice = values.subspan(start, std::min(end, values.size()) - start);
+               const double sum = std::ranges::fold_left(
+                   slice | std::views::transform([](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; }), 0.0,
+                   std::plus<>{});
+               return sum / static_cast<double>(slice.size());
+           }) |
+           std::ranges::to<std::vector>();
 }
 
 std::string format_speed(double mbps) {
@@ -214,65 +203,47 @@ std::string json_escape(std::string_view input) {
 }
 
 std::string format_json_result(const TestResult& result) {
-    const auto latency_json = result.m_latency
-        .transform([](const LatencyStats& l) {
-            return std::format(
-                "{{\"min_ms\":{:.2f},\"avg_ms\":{:.2f},\"median_ms\":{:.2f},\"p95_ms\":{:.2f},"
-                "\"max_ms\":{:.2f},\"jitter_ms\":{:.2f},\"sent\":{},\"received\":{},\"packet_loss_pct\":{:.2f}}}",
-                l.m_min_ms,
-                l.m_avg_ms,
-                l.m_median_ms,
-                l.m_p95_ms,
-                l.m_max_ms,
-                l.m_jitter_ms,
-                l.m_sent,
-                l.m_received,
-                l.m_packet_loss_pct);
-        })
-        .value_or("null");
+    const auto latency_json =
+        result.m_latency
+            .transform([](const LatencyStats& l) {
+                return std::format(
+                    "{{\"min_ms\":{:.2f},\"avg_ms\":{:.2f},\"median_ms\":{:.2f},\"p95_ms\":{:.2f},"
+                    "\"max_ms\":{:.2f},\"jitter_ms\":{:.2f},\"sent\":{},\"received\":{},\"packet_loss_pct\":{:.2f}}}",
+                    l.m_min_ms, l.m_avg_ms, l.m_median_ms, l.m_p95_ms, l.m_max_ms, l.m_jitter_ms, l.m_sent,
+                    l.m_received, l.m_packet_loss_pct);
+            })
+            .value_or("null");
 
     const auto transfer_json = [](const std::optional<TransferStats>& stats) -> std::string {
         return stats
             .transform([](const TransferStats& s) {
-                return std::format(
-                    R"({{"mbps":{:.2f},"peak_mbps":{:.2f},"bytes":{},"elapsed_s":{:.2f}}})",
-                    s.m_mbps,
-                    s.m_peak_mbps,
-                    s.m_bytes,
-                    s.m_elapsed_s);
+                return std::format(R"({{"mbps":{:.2f},"peak_mbps":{:.2f},"bytes":{},"elapsed_s":{:.2f}}})", s.m_mbps,
+                                   s.m_peak_mbps, s.m_bytes, s.m_elapsed_s);
             })
             .value_or("null");
     };
 
-    return std::format(
-        "{{\n"
-        "  \"version\": \"{}\",\n"
-        "  \"endpoint\": \"{}\",\n"
-        "  \"streams\": {},\n"
-        "  \"metadata\": {{\n"
-        "    \"ip\": \"{}\",\n"
-        "    \"isp\": \"{}\",\n"
-        "    \"city\": \"{}\",\n"
-        "    \"region\": \"{}\",\n"
-        "    \"country\": \"{}\",\n"
-        "    \"colo\": \"{}\"\n"
-        "  }},\n"
-        "  \"latency\": {},\n"
-        "  \"download\": {},\n"
-        "  \"upload\": {}\n"
-        "}}\n",
-        json_escape(VERSION),
-        json_escape(result.m_endpoint),
-        result.m_streams,
-        json_escape(result.m_metadata.m_ip),
-        json_escape(result.m_metadata.m_isp),
-        json_escape(result.m_metadata.m_city),
-        json_escape(result.m_metadata.m_region),
-        json_escape(result.m_metadata.m_country),
-        json_escape(result.m_metadata.m_colo),
-        latency_json,
-        transfer_json(result.m_download),
-        transfer_json(result.m_upload));
+    return std::format("{{\n"
+                       "  \"version\": \"{}\",\n"
+                       "  \"endpoint\": \"{}\",\n"
+                       "  \"streams\": {},\n"
+                       "  \"metadata\": {{\n"
+                       "    \"ip\": \"{}\",\n"
+                       "    \"isp\": \"{}\",\n"
+                       "    \"city\": \"{}\",\n"
+                       "    \"region\": \"{}\",\n"
+                       "    \"country\": \"{}\",\n"
+                       "    \"colo\": \"{}\"\n"
+                       "  }},\n"
+                       "  \"latency\": {},\n"
+                       "  \"download\": {},\n"
+                       "  \"upload\": {}\n"
+                       "}}\n",
+                       json_escape(VERSION), json_escape(result.m_endpoint), result.m_streams,
+                       json_escape(result.m_metadata.m_ip), json_escape(result.m_metadata.m_isp),
+                       json_escape(result.m_metadata.m_city), json_escape(result.m_metadata.m_region),
+                       json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo), latency_json,
+                       transfer_json(result.m_download), transfer_json(result.m_upload));
 }
 
 std::string format_cli_summary(const TestResult& result, bool use_color) {
@@ -297,57 +268,28 @@ std::string format_cli_summary(const TestResult& result, bool use_color) {
 
     if (result.m_latency) {
         const auto& l = *result.m_latency;
-        out += std::format(
-            "  {}Latency  :{} {}{:.2f} ms{}  {}(min {:.2f} | med {:.2f} | p95 {:.2f} | max {:.2f} | jitter {:.2f} | loss {:.1f}%){}\n",
-            dim,
-            reset,
-            yellow,
-            l.m_avg_ms,
-            reset,
-            dim,
-            l.m_min_ms,
-            l.m_median_ms,
-            l.m_p95_ms,
-            l.m_max_ms,
-            l.m_jitter_ms,
-            l.m_packet_loss_pct,
-            reset);
+        out += std::format("  {}Latency  :{} {}{:.2f} ms{}  {}(min {:.2f} | med {:.2f} | p95 {:.2f} | max {:.2f} | "
+                           "jitter {:.2f} | loss {:.1f}%){}\n",
+                           dim, reset, yellow, l.m_avg_ms, reset, dim, l.m_min_ms, l.m_median_ms, l.m_p95_ms,
+                           l.m_max_ms, l.m_jitter_ms, l.m_packet_loss_pct, reset);
     } else {
         out += std::format("  {}Latency  :{} N/A\n", dim, reset);
     }
 
     if (result.m_download) {
         const auto& d = *result.m_download;
-        out += std::format(
-            "  {}Download :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n",
-            dim,
-            reset,
-            green,
-            format_speed(d.m_mbps),
-            reset,
-            dim,
-            format_speed(d.m_peak_mbps),
-            format_bytes(d.m_bytes),
-            d.m_elapsed_s,
-            reset);
+        out += std::format("  {}Download :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, green,
+                           format_speed(d.m_mbps), reset, dim, format_speed(d.m_peak_mbps), format_bytes(d.m_bytes),
+                           d.m_elapsed_s, reset);
     } else {
         out += std::format("  {}Download :{} N/A\n", dim, reset);
     }
 
     if (result.m_upload) {
         const auto& u = *result.m_upload;
-        out += std::format(
-            "  {}Upload   :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n",
-            dim,
-            reset,
-            magenta,
-            format_speed(u.m_mbps),
-            reset,
-            dim,
-            format_speed(u.m_peak_mbps),
-            format_bytes(u.m_bytes),
-            u.m_elapsed_s,
-            reset);
+        out += std::format("  {}Upload   :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, magenta,
+                           format_speed(u.m_mbps), reset, dim, format_speed(u.m_peak_mbps), format_bytes(u.m_bytes),
+                           u.m_elapsed_s, reset);
     } else {
         out += std::format("  {}Upload   :{} N/A\n", dim, reset);
     }

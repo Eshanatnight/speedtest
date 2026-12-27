@@ -137,10 +137,7 @@ void write_stderr(std::string_view data) noexcept {
     return 0;
 }
 
-void execute_worker(
-    const SpeedTestConfig& cfg,
-    const std::stop_token& st,
-    const EmitFn& post_msg) noexcept {
+void execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st, const EmitFn& post_msg) noexcept {
     try {
         const auto res = run_speedtest(cfg, post_msg, st);
         if (!res) {
@@ -161,20 +158,17 @@ void execute_worker(
     }
 }
 
-[[nodiscard]] bool handle_tui_event(
-    const ftxui::Event& event,
-    Model& model,
-    ftxui::ScreenInteractive& screen,
-    const std::function<void()>& start_worker) {
-    if (event == ftxui::Event::Character('q') ||
-        event == ftxui::Event::Character('Q') ||
+[[nodiscard]] bool handle_tui_event(const ftxui::Event& event,
+                                    Model& model,
+                                    ftxui::ScreenInteractive& screen,
+                                    const std::function<void()>& start_worker) {
+    if (event == ftxui::Event::Character('q') || event == ftxui::Event::Character('Q') ||
         event == ftxui::Event::Escape) {
         model = update(std::move(model), QuitRequestedMsg{});
         screen.Exit();
         return true;
     }
-    if (event == ftxui::Event::Character('r') ||
-        event == ftxui::Event::Character('R') ||
+    if (event == ftxui::Event::Character('r') || event == ftxui::Event::Character('R') ||
         event == ftxui::Event::Return) {
         model = update(std::move(model), RestartRequestedMsg{});
         if (model.m_should_restart) {
@@ -214,18 +208,19 @@ void execute_worker(
         animating.store(true, std::memory_order_relaxed);
 
         const auto cfg = std::make_shared<const SpeedTestConfig>(model.m_config);
-        worker = std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id, &animating](const std::stop_token& st) {
-            const auto post_msg = [&](Msg msg) {
-                screen.Post([&model, &active_run_id, &animating, this_run_id, m = std::move(msg)] mutable {
-                    if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
-                        return;
-                    }
-                    model = update(std::move(model), m);
-                    animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
-                });
-            };
-            execute_worker(*cfg, st, post_msg);
-        }};
+        worker =
+            std::jthread{[cfg, this_run_id, &screen, &model, &active_run_id, &animating](const std::stop_token& st) {
+                const auto post_msg = [&](Msg msg) {
+                    screen.Post([&model, &active_run_id, &animating, this_run_id, m = std::move(msg)] mutable {
+                        if (active_run_id.load(std::memory_order_relaxed) != this_run_id) {
+                            return;
+                        }
+                        model = update(std::move(model), m);
+                        animating.store(is_phase_active(model.m_phase), std::memory_order_relaxed);
+                    });
+                };
+                execute_worker(*cfg, st, post_msg);
+            }};
     };
 
     start_worker();
@@ -243,17 +238,14 @@ void execute_worker(
             }
             if (animating.load(std::memory_order_relaxed)) {
                 const std::size_t next_frame = ++frame;
-                screen.Post([&model, next_frame] {
-                    model = update(std::move(model), TickMsg{.m_frame = next_frame});
-                });
+                screen.Post([&model, next_frame] { model = update(std::move(model), TickMsg{.m_frame = next_frame}); });
             }
         }
     }};
 
     auto renderer = ftxui::Renderer([&model] { return render_tui(model); });
-    auto app_component = ftxui::CatchEvent(renderer, [&](const ftxui::Event& event) {
-        return handle_tui_event(event, model, screen, start_worker);
-    });
+    auto app_component = ftxui::CatchEvent(
+        renderer, [&](const ftxui::Event& event) { return handle_tui_event(event, model, screen, start_worker); });
 
     screen.Loop(app_component);
 
@@ -275,17 +267,11 @@ void execute_worker(
 
 Result<int> run_app(const CliOptions& options, std::string_view program_name) {
     switch (options.m_mode) {
-        case OutputMode::Help:
-            std::print("{}", format_help(program_name));
-            return 0;
-        case OutputMode::Version:
-            std::println("speedtest {}", VERSION);
-            return 0;
+        case OutputMode::Help: std::print("{}", format_help(program_name)); return 0;
+        case OutputMode::Version: std::println("speedtest {}", VERSION); return 0;
         case OutputMode::Cli:
-        case OutputMode::Json:
-            return run_cli_or_json(options);
-        case OutputMode::Tui:
-            return run_tui(options);
+        case OutputMode::Json: return run_cli_or_json(options);
+        case OutputMode::Tui: return run_tui(options);
     }
     std::unreachable();
 }

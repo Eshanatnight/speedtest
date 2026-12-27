@@ -16,8 +16,7 @@ inline constexpr std::string_view VERSION = "0.1.0";
 inline constexpr std::string_view DEFAULT_ENDPOINT = "https://speed.cloudflare.com";
 inline constexpr std::size_t MAX_HISTORY_SAMPLES = 240;
 
-template <class... Ts>
-struct Overloaded : Ts... {
+template <class... Ts> struct Overloaded : Ts... {
     using Ts::operator()...;
 };
 
@@ -34,8 +33,7 @@ struct AppError {
     std::string m_message;
 };
 
-template <class T>
-using Result = std::expected<T, AppError>;
+template <class T> using Result = std::expected<T, AppError>;
 
 enum class OutputMode : std::uint8_t {
     Cli,
@@ -175,19 +173,18 @@ struct RestartRequestedMsg {};
 
 struct QuitRequestedMsg {};
 
-using Msg = std::variant<
-    PhaseChangedMsg,
-    MetadataReceivedMsg,
-    PingSampledMsg,
-    DownloadProgressedMsg,
-    UploadProgressedMsg,
-    TestFinishedMsg,
-    TestFailedMsg,
-    TestCancelledMsg,
-    TickMsg,
-    ResizedMsg,
-    RestartRequestedMsg,
-    QuitRequestedMsg>;
+using Msg = std::variant<PhaseChangedMsg,
+                         MetadataReceivedMsg,
+                         PingSampledMsg,
+                         DownloadProgressedMsg,
+                         UploadProgressedMsg,
+                         TestFinishedMsg,
+                         TestFailedMsg,
+                         TestCancelledMsg,
+                         TickMsg,
+                         ResizedMsg,
+                         RestartRequestedMsg,
+                         QuitRequestedMsg>;
 
 struct Model {
     SpeedTestConfig m_config{};
