@@ -114,7 +114,7 @@ jobs:
         run: |
           NAME="speedtest-${{ needs.prepare.outputs.tag }}-${{ matrix.label }}"
           mkdir -p "dist/${NAME}"
-          cp build/release/speedtest README.md "dist/${NAME}/"
+          cp build/release/sp README.md "dist/${NAME}/"
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
 
       - name: Package (Windows)
@@ -123,7 +123,7 @@ jobs:
         run: |
           $name = "speedtest-${{ needs.prepare.outputs.tag }}-${{ matrix.label }}"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item build/release/speedtest.exe, README.md -Destination "dist/$name/"
+          Copy-Item build/release/sp.exe, README.md -Destination "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
 
       - name: Upload artifact
