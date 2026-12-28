@@ -1,7 +1,7 @@
-#include "view.hpp"
+#include "cli/view.hpp"
 
-#include "domain.hpp"
-#include "metrics.hpp"
+#include "core/domain.hpp"
+#include "core/metrics.hpp"
 
 #include <ftxui/dom/canvas.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -43,8 +43,6 @@ static constexpr double PROGRESS_DOWNLOAD_SPAN = 0.39;
 static constexpr double PROGRESS_UPLOAD_START = 0.61;
 static constexpr double PROGRESS_UPLOAD_SPAN = 0.39;
 static constexpr double PERCENT_SCALE = 100.0;
-static constexpr std::size_t CLI_BAR_WIDTH = 22;
-static constexpr std::size_t UTF8_BLOCK_BYTES = 3;
 
 static constexpr std::size_t HISTOGRAM_BINS = 10;
 static constexpr std::size_t WHISKER_BAR_WIDTH = 24;
@@ -1386,57 +1384,6 @@ auto render_tui(const Model& model) -> ftxui::Element {
     }));
 
     return ftxui::vbox(std::move(body)) | ftxui::flex;
-}
-
-auto render_cli_progress(const Model& model) -> std::string {
-    const std::string_view reset = model.m_use_color ? "\x1b[0m" : "";
-    const std::string_view accent = model.m_use_color ? "\x1b[36m" : "";
-    const std::string_view yellow = model.m_use_color ? "\x1b[33m" : "";
-    const std::string_view green = model.m_use_color ? "\x1b[32m" : "";
-    const std::string_view magenta = model.m_use_color ? "\x1b[35m" : "";
-    const auto spin = SPINNER_FRAMES.at(model.m_frame % SPINNER_FRAMES.size());
-
-    const auto make_bar = [](double ratio, std::size_t width) -> std::string {
-        const double clamped = std::clamp(std::isfinite(ratio) ? ratio : 0.0, 0.0, 1.0);
-        const auto filled = static_cast<std::size_t>(std::llround(clamped * static_cast<double>(width)));
-        std::string out;
-        out.reserve(width * UTF8_BLOCK_BYTES);
-        for (std::size_t idx = 0; idx < filled; ++idx) {
-            out += "█";
-        }
-        for (std::size_t idx = filled; idx < width; ++idx) {
-            out += "░";
-        }
-        return out;
-    };
-
-    switch (model.m_phase) {
-        case Phase::Metadata: return std::format("{}{}{} Discovering server...", accent, spin, reset);
-        case Phase::Ping: {
-            const auto avg = model.m_latency
-                                 .transform([](const LatencyStats& lat) -> std::string {
-                                     return std::format("{:.2f} ms", lat.m_avg_ms);
-                                 })
-                                 .value_or("...");
-            return std::format("{}{}{} Latency  [{}/{}] avg {}", yellow, spin, reset, model.m_pings_sent,
-                               model.m_pings_total, avg);
-        }
-        case Phase::Download:
-            return std::format("{}{}{} Download [{}] {:3.0f}%  {} ({})", green, spin, reset,
-                               make_bar(model.m_download_progress, CLI_BAR_WIDTH),
-                               model.m_download_progress * PERCENT_SCALE, format_speed(model.m_download_current_mbps),
-                               format_bytes(model.m_download_bytes));
-        case Phase::Upload:
-            return std::format("{}{}{} Upload   [{}] {:3.0f}%  {} ({})", magenta, spin, reset,
-                               make_bar(model.m_upload_progress, CLI_BAR_WIDTH),
-                               model.m_upload_progress * PERCENT_SCALE, format_speed(model.m_upload_current_mbps),
-                               format_bytes(model.m_upload_bytes));
-        case Phase::Idle:
-        case Phase::Complete:
-        case Phase::Failed:
-        case Phase::Cancelled: return std::string{phase_label(model.m_phase)};
-    }
-    std::unreachable();
 }
 
 } // namespace speedtest

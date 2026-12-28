@@ -1,7 +1,7 @@
 #ifndef METRICS_HPP
 #define METRICS_HPP
 
-#include "domain.hpp"
+#include "core/domain.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -56,7 +56,6 @@ struct QualityRating {
 [[nodiscard]] auto format_location(const Metadata& meta) -> std::string;
 [[nodiscard]] auto json_escape(std::string_view input) -> std::string;
 [[nodiscard]] auto format_json_result(const TestResult& result) -> std::string;
-[[nodiscard]] auto format_cli_summary(const TestResult& result, bool use_color) -> std::string;
 
 } // namespace speedtest
 

@@ -1,8 +1,9 @@
-#include "domain.hpp"
-#include "metrics.hpp"
-#include "parse.hpp"
-#include "state.hpp"
-#include "view.hpp"
+#include "cli/cli.hpp"
+#include "cli/view.hpp"
+#include "core/domain.hpp"
+#include "core/metrics.hpp"
+#include "core/parse.hpp"
+#include "core/state.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

@@ -109,10 +109,9 @@ else()
 endif()
 
 add_library(speedtest_core STATIC
-    src/parse.cpp
-    src/metrics.cpp
-    src/state.cpp
-    src/view.cpp
+    src/core/parse.cpp
+    src/core/metrics.cpp
+    src/core/state.cpp
 )
 
 target_include_directories(speedtest_core PUBLIC src)
@@ -123,33 +122,45 @@ target_compile_features(speedtest_core PUBLIC cxx_std_23)
 set_target_properties(speedtest_core PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(speedtest_core PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
 target_link_options(speedtest_core PUBLIC ${SPEEDTEST_SANITIZER_LINKS})
-target_link_libraries(speedtest_core
-    PUBLIC
-        ftxui::dom
-        ftxui::screen
+
+add_library(speedtest_network STATIC
+    src/core/network.cpp
 )
 
-add_library(speedtest_io STATIC
-    src/network.cpp
-    src/app.cpp
-)
-
-target_compile_features(speedtest_io PUBLIC cxx_std_23)
-set_target_properties(speedtest_io PROPERTIES CXX_EXTENSIONS OFF)
-target_compile_options(speedtest_io PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
-target_link_libraries(speedtest_io
+target_compile_features(speedtest_network PUBLIC cxx_std_23)
+set_target_properties(speedtest_network PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(speedtest_network PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_libraries(speedtest_network
     PUBLIC
         speedtest_core
     PRIVATE
-        ftxui::component
         CURL::libcurl
 )
 
-add_executable(sp src/main.cpp)
+add_library(speedtest_ui STATIC
+    src/cli/cli.cpp
+    src/cli/view.cpp
+    src/cli/app.cpp
+)
+
+target_compile_features(speedtest_ui PUBLIC cxx_std_23)
+set_target_properties(speedtest_ui PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(speedtest_ui PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_libraries(speedtest_ui
+    PUBLIC
+        speedtest_core
+        ftxui::dom
+        ftxui::screen
+    PRIVATE
+        speedtest_network
+        ftxui::component
+)
+
+add_executable(sp src/cli/main.cpp)
 target_compile_features(sp PRIVATE cxx_std_23)
 set_target_properties(sp PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(sp PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
-target_link_libraries(sp PRIVATE speedtest_io)
+target_link_libraries(sp PRIVATE speedtest_ui)
 
 if(BUILD_TESTING)
     enable_testing()
@@ -164,6 +175,6 @@ if(BUILD_TESTING)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         target_compile_options(speedtest_tests PRIVATE -Wno-c2y-extensions)
     endif()
-    target_link_libraries(speedtest_tests PRIVATE speedtest_core Catch2::Catch2WithMain)
+    target_link_libraries(speedtest_tests PRIVATE speedtest_ui Catch2::Catch2WithMain)
     catch_discover_tests(speedtest_tests)
 endif()

@@ -47,20 +47,6 @@ struct AppError {
 
 template <class T> using Result = std::expected<T, AppError>;
 
-enum class OutputMode : std::uint8_t {
-    Cli,
-    Tui,
-    Json,
-    Help,
-    Version,
-};
-
-enum class ColorPolicy : std::uint8_t {
-    Auto,
-    Always,
-    Never,
-};
-
 struct SpeedTestConfig {
     std::string m_endpoint{DEFAULT_ENDPOINT};
     std::size_t m_ping_count = DEFAULT_PING_COUNT;
@@ -69,13 +55,6 @@ struct SpeedTestConfig {
     std::size_t m_upload_chunk_bytes = DEFAULT_UPLOAD_CHUNK_MIB * BYTES_PER_MIB;
     std::size_t m_download_chunk_bytes = DEFAULT_DOWNLOAD_CHUNK_MIB * BYTES_PER_MIB;
     std::size_t m_connect_timeout_s = DEFAULT_CONNECT_TIMEOUT_SECONDS;
-};
-
-struct CliOptions {
-    OutputMode m_mode = OutputMode::Cli;
-    ColorPolicy m_color = ColorPolicy::Auto;
-    bool m_quick = false;
-    SpeedTestConfig m_config{};
 };
 
 struct TerminalSize {

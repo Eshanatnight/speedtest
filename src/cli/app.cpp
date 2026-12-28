@@ -1,11 +1,11 @@
-#include "app.hpp"
+#include "cli/app.hpp"
 
-#include "domain.hpp"
-#include "metrics.hpp"
-#include "network.hpp"
-#include "parse.hpp"
-#include "state.hpp"
-#include "view.hpp"
+#include "cli/cli.hpp"
+#include "cli/view.hpp"
+#include "core/domain.hpp"
+#include "core/metrics.hpp"
+#include "core/network.hpp"
+#include "core/state.hpp"
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_base.hpp>

@@ -48,4 +48,4 @@ jobs:
         run: cmake --preset release
 
       - name: Run clang-tidy
-        run: clang-tidy -p build/release src/*.cpp
+        run: clang-tidy -p build/release src/core/*.cpp src/cli/*.cpp

@@ -1,19 +1,16 @@
-#include "parse.hpp"
+#include "core/parse.hpp"
 
-#include "domain.hpp"
+#include "core/domain.hpp"
 
 #include <algorithm>
 #include <charconv>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -26,15 +23,6 @@ static constexpr std::size_t MAX_FIELD_BYTES = 256UZ;
 static constexpr std::size_t JSON_RESERVE_BYTES = 32UZ;
 static constexpr unsigned char ASCII_SPACE = 0x20U;
 static constexpr unsigned char ASCII_DEL = 0x7fU;
-static constexpr std::size_t MIN_PINGS = 1;
-static constexpr std::size_t MAX_PINGS = 50;
-static constexpr std::size_t MIN_STREAMS = 1;
-static constexpr std::size_t MAX_STREAMS = 8;
-static constexpr std::size_t MIN_DURATION_SECONDS = 1;
-static constexpr std::size_t MAX_DURATION_SECONDS = 60;
-static constexpr std::size_t QUICK_PING_COUNT = 5;
-static constexpr std::size_t QUICK_STREAM_COUNT = 2;
-static constexpr std::int64_t QUICK_DURATION_SECONDS = 4;
 static constexpr std::size_t DUR_TOKEN_LENGTH = 4;
 
 [[nodiscard]] static auto trim(std::string_view text) noexcept -> std::string_view {
@@ -46,41 +34,6 @@ static constexpr std::size_t DUR_TOKEN_LENGTH = 4;
         text.remove_suffix(1);
     }
     return text;
-}
-
-[[nodiscard]] static auto
-parse_bounded_size(std::string_view text, std::string_view name, std::size_t min_val, std::size_t max_val)
-    -> Result<std::size_t> {
-    std::size_t value = 0;
-    const auto* begin = std::to_address(text.begin());
-    const auto* end = std::to_address(text.end());
-    const auto [ptr, err_code] = std::from_chars(begin, end, value);
-    if (err_code != std::errc{} || ptr != end) {
-        return std::unexpected(AppError{
-            .m_kind = ErrorKind::InvalidArgument,
-            .m_message =
-                std::format("Invalid value '{}' for {} (expected integer in [{}, {}])", text, name, min_val, max_val),
-        });
-    }
-    if (value < min_val || value > max_val) {
-        return std::unexpected(AppError{
-            .m_kind = ErrorKind::InvalidArgument,
-            .m_message = std::format("Value {} for {} is out of range [{}, {}]", value, name, min_val, max_val),
-        });
-    }
-    return value;
-}
-
-[[nodiscard]] static auto take_value(std::span<const std::string_view> args, std::size_t& idx, std::string_view flag)
-    -> Result<std::string_view> {
-    if (idx + 1 >= args.size()) {
-        return std::unexpected(AppError{
-            .m_kind = ErrorKind::InvalidArgument,
-            .m_message = std::format("Missing value for option {}", flag),
-        });
-    }
-    ++idx;
-    return args.subspan(idx, 1).front();
 }
 
 [[nodiscard]] static auto has_control_or_space(std::string_view text) noexcept -> bool {
@@ -219,145 +172,6 @@ auto validate_endpoint(std::string_view raw_url) -> Result<std::string> {
     return normalized;
 }
 
-namespace {
-struct CliParseState {
-    CliOptions m_options;
-    bool m_saw_mode = false;
-    bool m_saw_pings = false;
-    bool m_saw_streams = false;
-    bool m_saw_duration = false;
-    bool m_stop = false;
-};
-} // namespace
-
-[[nodiscard]] static auto set_cli_mode(CliParseState& state, OutputMode mode) -> Result<void> {
-    if (mode == OutputMode::Help || mode == OutputMode::Version) {
-        state.m_options.m_mode = mode;
-        state.m_stop = true;
-        return {};
-    }
-    if (state.m_saw_mode && state.m_options.m_mode != mode) {
-        return std::unexpected(AppError{
-            .m_kind = ErrorKind::InvalidArgument,
-            .m_message = "Options --cli, --tui, and --json are mutually exclusive",
-        });
-    }
-    state.m_options.m_mode = mode;
-    state.m_saw_mode = true;
-    return {};
-}
-
-[[nodiscard]] static auto parse_cli_value_option(std::string_view arg,
-                                                 std::span<const std::string_view> args,
-                                                 std::size_t& idx,
-                                                 CliParseState& state) -> Result<void> {
-    if (arg == "--pings") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
-            return parse_bounded_size(val, "--pings", MIN_PINGS, MAX_PINGS);
-        });
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        state.m_options.m_config.m_ping_count = *parsed;
-        state.m_saw_pings = true;
-        return {};
-    }
-    if (arg == "--streams") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
-            return parse_bounded_size(val, "--streams", MIN_STREAMS, MAX_STREAMS);
-        });
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        state.m_options.m_config.m_stream_count = *parsed;
-        state.m_saw_streams = true;
-        return {};
-    }
-    if (arg == "--duration") {
-        const auto parsed = take_value(args, idx, arg).and_then([](std::string_view val) -> Result<std::size_t> {
-            return parse_bounded_size(val, "--duration", MIN_DURATION_SECONDS, MAX_DURATION_SECONDS);
-        });
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        state.m_options.m_config.m_phase_duration = std::chrono::seconds{static_cast<std::int64_t>(*parsed)};
-        state.m_saw_duration = true;
-        return {};
-    }
-    if (arg == "--endpoint" || arg == "--server") {
-        const auto parsed = take_value(args, idx, arg).and_then(validate_endpoint);
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        state.m_options.m_config.m_endpoint = *parsed;
-        return {};
-    }
-    return std::unexpected(AppError{
-        .m_kind = ErrorKind::InvalidArgument,
-        .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
-    });
-}
-
-[[nodiscard]] static auto
-parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std::size_t& idx, CliParseState& state)
-    -> Result<void> {
-    if (arg == "-h" || arg == "--help") {
-        return set_cli_mode(state, OutputMode::Help);
-    }
-    if (arg == "-v" || arg == "--version") {
-        return set_cli_mode(state, OutputMode::Version);
-    }
-    if (arg == "-t" || arg == "--tui") {
-        return set_cli_mode(state, OutputMode::Tui);
-    }
-    if (arg == "--cli") {
-        return set_cli_mode(state, OutputMode::Cli);
-    }
-    if (arg == "--json") {
-        return set_cli_mode(state, OutputMode::Json);
-    }
-    if (arg == "--no-color") {
-        state.m_options.m_color = ColorPolicy::Never;
-        return {};
-    }
-    if (arg == "--color") {
-        state.m_options.m_color = ColorPolicy::Always;
-        return {};
-    }
-    if (arg == "--quick") {
-        state.m_options.m_quick = true;
-        return {};
-    }
-    return parse_cli_value_option(arg, args, idx, state);
-}
-
-auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions> {
-    CliParseState state{};
-    for (std::size_t idx = 0; idx < args.size(); ++idx) {
-        const auto arg = args.subspan(idx, 1).front();
-        if (const auto res = parse_cli_arg(arg, args, idx, state); !res) {
-            return std::unexpected(res.error());
-        }
-        if (state.m_stop) {
-            return state.m_options;
-        }
-    }
-
-    if (state.m_options.m_quick) {
-        if (!state.m_saw_pings) {
-            state.m_options.m_config.m_ping_count = QUICK_PING_COUNT;
-        }
-        if (!state.m_saw_streams) {
-            state.m_options.m_config.m_stream_count = QUICK_STREAM_COUNT;
-        }
-        if (!state.m_saw_duration) {
-            state.m_options.m_config.m_phase_duration = std::chrono::seconds{QUICK_DURATION_SECONDS};
-        }
-    }
-
-    return state.m_options;
-}
-
 auto parse_trace(std::string_view body) -> Metadata {
     Metadata meta{};
     if (body.size() > MAX_META_BYTES) {
@@ -439,33 +253,6 @@ auto parse_server_timing_ms(std::string_view header_line) -> std::optional<doubl
         return std::nullopt;
     }
     return *parsed;
-}
-
-auto format_help(std::string_view program_name) -> std::string {
-    return std::format("Usage: {0} [options]\n"
-                       "\n"
-                       "Internet speed test CLI & TUI written in functional C++23.\n"
-                       "\n"
-                       "Modes:\n"
-                       "  --cli               Run non-interactive CLI mode (default)\n"
-                       "  -t, --tui           Launch interactive live TUI mode\n"
-                       "  --json              Emit final result as JSON to stdout\n"
-                       "\n"
-                       "Options:\n"
-                       "  --quick             Quick preset (5 pings, 2 streams, 4s per phase)\n"
-                       "  --pings <1..50>     Number of latency probes (default: 10)\n"
-                       "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
-                       "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
-                       "  --endpoint <url>    Base URL (default: {1})\n"
-                       "  --color             Force ANSI colors\n"
-                       "  --no-color          Disable ANSI colors\n"
-                       "  -v, --version       Show version\n"
-                       "  -h, --help          Show this help\n"
-                       "\n"
-                       "TUI controls:\n"
-                       "  r / Enter           Rerun speed test\n"
-                       "  q / Esc / Ctrl+C    Quit\n",
-                       program_name.empty() ? "sp" : program_name, DEFAULT_ENDPOINT);
 }
 
 } // namespace speedtest

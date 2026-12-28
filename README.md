@@ -57,7 +57,7 @@ ctest --preset release --output-on-failure
 clang-tidy -p build/debug \
   --checks='-*,bugprone-use-after-move,clang-diagnostic-*,cppcoreguidelines-narrowing-conversions' \
   --extra-arg=-Wall \
-  src/*.cpp
+  src/core/*.cpp src/cli/*.cpp
 ```
 
 ## Usage
@@ -146,16 +146,23 @@ CMakeLists.txt          FetchContent dependencies and targets
 CMakePresets.json       debug (ASan+UBSan) and release Ninja presets
 .clang-tidy             Static analysis configuration
 src/
-  domain.hpp            Immutable value types, Msg variant, Model, AppError
-  parse.hpp/.cpp        Monadic CLI, endpoint, trace, meta JSON & Server-Timing parsers
-  metrics.hpp/.cpp      Latency/transfer analytics, sparkline resampling, CLI/JSON formatters
-  state.hpp/.cpp        Pure Elm initial_model() and update(Model, const Msg&) -> Model
-  view.hpp/.cpp         Pure FTXUI render_tui(const Model&) and CLI progress renderer
-  network.hpp/.cpp      RAII libcurl (curl_multi) runner with std::stop_token cancellation
-  app.hpp/.cpp          FTXUI ScreenInteractive loop, worker dispatch, and CLI/JSON runner
-  main.cpp              Entry point chaining parse_cli() into run_app()
+  core/
+    domain.hpp          Immutable value types, Msg variant, Model, AppError
+    parse.hpp/.cpp      Endpoint, trace, meta JSON & Server-Timing parsers
+    metrics.hpp/.cpp    Latency/transfer analytics, sparkline resampling, JSON formatter
+    state.hpp/.cpp      Pure Elm initial_model() and update(Model, const Msg&) -> Model
+    network.hpp/.cpp    RAII libcurl (curl_multi) runner with std::stop_token cancellation
+  cli/
+    cli.hpp/.cpp        CLI options, argument parser, help/summary formatters, progress bar
+    view.hpp/.cpp       Pure FTXUI render_tui(const Model&)
+    app.hpp/.cpp        FTXUI ScreenInteractive loop, worker dispatch, and CLI/JSON runner
+    main.cpp            Entry point chaining parse_cli() into run_app()
 tests/
-  test_main.cpp         Catch2 unit tests for all pure core modules and 80×24 TUI rendering
+  test_main.cpp         Catch2 unit tests for core, CLI, and 80×24 TUI rendering
 ```
 
-The pure core target (`speedtest_core`) has no network or terminal side effects and is tested deterministically off-screen (including rendering `render_tui()` into a fixed `80×24` `ftxui::Screen`).
+The library targets form a strict DAG:
+- `speedtest_core` — pure value types, parsers, analytics, and Elm state machine (zero third-party deps, zero I/O)
+- `speedtest_network` — `libcurl` multi-stream runner (`PUBLIC speedtest_core`, `PRIVATE CURL::libcurl`)
+- `speedtest_ui` — CLI/TUI frontend (`PUBLIC speedtest_core ftxui::dom ftxui::screen`, `PRIVATE speedtest_network ftxui::component`)
+- `sp` — thin CLI/TUI executable linking `speedtest_ui`
