@@ -152,11 +152,17 @@ src/
     metrics.hpp/.cpp    Latency/transfer analytics, sparkline resampling, JSON formatter
     state.hpp/.cpp      Pure Elm initial_model() and update(Model, const Msg&) -> Model
     network.hpp/.cpp    RAII libcurl (curl_multi) runner with std::stop_token cancellation
+  ffi/
+    speedtest_c.h       C ABI header exposing core, model, and runner to foreign frontends
+    speedtest_c.cpp     Exception-safe C++ bridge implementing speedtest_c.h
   cli/
     cli.hpp/.cpp        CLI options, argument parser, help/summary formatters, progress bar
     view.hpp/.cpp       Pure FTXUI render_tui(const Model&)
     app.hpp/.cpp        FTXUI ScreenInteractive loop, worker dispatch, and CLI/JSON runner
     main.cpp            Entry point chaining parse_cli() into run_app()
+crates/
+  speedtest-core/       Safe Rust wrapper crate built over speedtest_ffi via CMake
+  speedtest-gui/        Native GPU-accelerated desktop app (sp-gui) built with Rust + GPUI
 tests/
   test_main.cpp         Catch2 unit tests for core, CLI, and 80×24 TUI rendering
 ```
@@ -164,5 +170,29 @@ tests/
 The library targets form a strict DAG:
 - `speedtest_core` — pure value types, parsers, analytics, and Elm state machine (zero third-party deps, zero I/O)
 - `speedtest_network` — `libcurl` multi-stream runner (`PUBLIC speedtest_core`, `PRIVATE CURL::libcurl`)
+- `speedtest_ffi` — C ABI bridge (`PUBLIC speedtest_core`, `PRIVATE speedtest_network`, no FTXUI)
 - `speedtest_ui` — CLI/TUI frontend (`PUBLIC speedtest_core ftxui::dom ftxui::screen`, `PRIVATE speedtest_network ftxui::component`)
 - `sp` — thin CLI/TUI executable linking `speedtest_ui`
+
+### Rust GPUI Desktop GUI
+
+```bash
+# Build everything (C++ release + Rust release) via Makefile
+make
+
+# Or run tests, lints, formatting checks, or launch targets
+make test
+make lint
+make fmt-check
+make run-cli
+make run-tui
+make run-gui
+
+# Or invoke Cargo directly
+cargo test -p speedtest-core
+cargo run -p speedtest-gui
+```
+
+`crates/speedtest-core/build.rs` builds `speedtest_ffi` with `-DSPEEDTEST_BUILD_CLI=OFF -DBUILD_TESTING=OFF` so the GUI never pulls in FTXUI or Catch2. When `build/release/_deps/curl-src` or `build/debug/_deps/curl-src` already exists, it is reused automatically.
+
+GUI controls: `R` / `Enter` rerun, `G` toggle Split/Overlay throughput view, `S` toggle settings (presets, endpoint URL, pings, streams, duration), `Esc` cancel/close settings.
