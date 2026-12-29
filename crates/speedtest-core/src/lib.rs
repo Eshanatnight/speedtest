@@ -1,6 +1,13 @@
 //! Safe Rust interface to the C++23 `speedtest_core` and `speedtest_network` libraries.
 
+pub mod config;
 mod sys;
+
+pub use config::{
+    ConfigBuilder, DEFAULT_CONNECT_TIMEOUT_S, DEFAULT_DURATION_S, DEFAULT_PINGS, DEFAULT_STREAMS,
+    EndpointUrl, MAX_DURATION_S, MAX_PINGS, MAX_STREAMS, MIN_DURATION_S, MIN_PINGS, MIN_STREAMS,
+    PhaseDuration, PingCount, StreamCount,
+};
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,6 +30,7 @@ const URL_BUF_CAP: usize = 2048;
 
 /// Error returned by the speed test core library.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[error("{message}")]
 pub struct SpeedTestError {
     kind: ErrorKind,
@@ -30,6 +38,13 @@ pub struct SpeedTestError {
 }
 
 impl SpeedTestError {
+    pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::InvalidArgument,
+            message: message.into(),
+        }
+    }
+
     /// Returns the category of failure.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
@@ -45,6 +60,7 @@ impl SpeedTestError {
 
 /// High-level error classification mirroring `speedtest::ErrorKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum ErrorKind {
     InvalidArgument,
@@ -79,6 +95,7 @@ impl ErrorKind {
 
 /// Current execution phase mirroring `speedtest::Phase`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Phase {
     #[default]
@@ -153,6 +170,7 @@ pub enum RunOutcome {
 
 /// Configuration for a speed test run.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Config {
     pub endpoint: String,
     pub ping_count: usize,
@@ -168,6 +186,12 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Creates a [`ConfigBuilder`] initialized with default settings.
+    #[must_use]
+    pub fn builder() -> ConfigBuilder {
+        ConfigBuilder::new()
+    }
+
     /// Creates the default speed test configuration (10 pings, 4 streams, 8s per phase).
     #[must_use]
     pub fn new() -> Self {
@@ -210,6 +234,7 @@ impl Config {
 
 /// Network and server metadata discovered during a test.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Metadata {
     pub ip: String,
     pub isp: String,
@@ -255,6 +280,7 @@ impl Metadata {
 
 /// A single throughput sample captured during a download or upload phase.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransferSample {
     pub elapsed_s: f64,
     pub bytes: u64,
@@ -283,6 +309,7 @@ impl From<TransferSample> for SpTransferSample {
 
 /// Aggregated latency metrics computed by the C++ core library.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LatencyStats {
     pub min_ms: f64,
     pub avg_ms: f64,
@@ -329,6 +356,7 @@ impl From<LatencyStats> for SpLatencyStats {
 
 /// Aggregated download or upload throughput metrics computed by the C++ core library.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransferStats {
     pub mbps: f64,
     pub peak_mbps: f64,
@@ -426,6 +454,7 @@ impl Event {
 
 /// Owned snapshot of the C++ Elm `speedtest::Model`.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ModelSnapshot {
     pub phase: Phase,
     pub run_id: usize,
@@ -1068,5 +1097,56 @@ mod tests {
 
         let json = model.to_json();
         assert!(json.contains("\"colo\": \"BOM\""), "json: {json}");
+    }
+
+    #[test]
+    fn validated_newtypes_and_builder_enforce_bounds() {
+        assert!(PingCount::try_new(0).is_err());
+        assert!(PingCount::try_new(MAX_PINGS + 1).is_err());
+        assert_eq!(PingCount::try_new(10).expect("valid").get(), 10);
+
+        assert!(StreamCount::try_new(0).is_err());
+        assert!(StreamCount::try_new(MAX_STREAMS + 1).is_err());
+        assert_eq!(StreamCount::try_new(4).expect("valid").get(), 4);
+
+        assert!(PhaseDuration::try_from_secs(0).is_err());
+        assert!(PhaseDuration::try_from_secs(MAX_DURATION_S + 1).is_err());
+        assert_eq!(PhaseDuration::try_from_secs(8).expect("valid").as_secs(), 8);
+
+        assert!(EndpointUrl::try_new("ftp://example.com").is_err());
+        assert_eq!(
+            EndpointUrl::try_new("https://example.com//")
+                .expect("valid")
+                .as_str(),
+            "https://example.com"
+        );
+
+        let cfg = Config::builder()
+            .endpoint("https://example.com/")
+            .ping_count(12)
+            .stream_count(3)
+            .phase_duration_secs(6)
+            .build()
+            .expect("valid config");
+        assert_eq!(cfg.endpoint, "https://example.com");
+        assert_eq!(cfg.ping_count, 12);
+        assert_eq!(cfg.stream_count, 3);
+        assert_eq!(cfg.phase_duration.as_secs(), 6);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_round_trip_and_validation() {
+        let count = PingCount::try_new(7).expect("valid");
+        let encoded = serde_json::to_string(&count).expect("serialize");
+        let decoded: PingCount = serde_json::from_str(&encoded).expect("deserialize");
+        assert_eq!(decoded, count);
+        assert!(serde_json::from_str::<PingCount>("999").is_err());
+
+        let url = EndpointUrl::try_new("https://speed.cloudflare.com").expect("valid");
+        let url_json = serde_json::to_string(&url).expect("serialize");
+        let url_back: EndpointUrl = serde_json::from_str(&url_json).expect("deserialize");
+        assert_eq!(url_back, url);
+        assert!(serde_json::from_str::<EndpointUrl>("\"ftp://bad\"").is_err());
     }
 }
