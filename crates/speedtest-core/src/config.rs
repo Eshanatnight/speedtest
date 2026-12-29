@@ -297,6 +297,16 @@ impl fmt::Display for EndpointUrl {
     }
 }
 
+/// IP address family selection for network requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum IpVersion {
+    #[default]
+    Auto,
+    V4,
+    V6,
+}
+
 /// Builder for constructing validated [`crate::Config`] values.
 #[derive(Debug, Clone)]
 pub struct ConfigBuilder {
@@ -305,6 +315,13 @@ pub struct ConfigBuilder {
     stream_count: usize,
     phase_duration_s: u64,
     connect_timeout: Duration,
+    ip_version: IpVersion,
+    run_latency: bool,
+    run_download: bool,
+    run_upload: bool,
+    proxy: Option<String>,
+    interface_name: Option<String>,
+    headers: Vec<String>,
 }
 
 impl Default for ConfigBuilder {
@@ -315,6 +332,13 @@ impl Default for ConfigBuilder {
             stream_count: DEFAULT_STREAMS,
             phase_duration_s: DEFAULT_DURATION_S,
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_S),
+            ip_version: IpVersion::Auto,
+            run_latency: true,
+            run_download: true,
+            run_upload: true,
+            proxy: None,
+            interface_name: None,
+            headers: Vec::new(),
         }
     }
 }
@@ -356,10 +380,53 @@ impl ConfigBuilder {
         self
     }
 
+    /// Selects the IP address family (`Auto`, `V4`, or `V6`).
+    pub fn ip_version(&mut self, version: IpVersion) -> &mut Self {
+        self.ip_version = version;
+        self
+    }
+
+    /// Enables or disables the latency probe phase.
+    pub fn run_latency(&mut self, enabled: bool) -> &mut Self {
+        self.run_latency = enabled;
+        self
+    }
+
+    /// Enables or disables the download throughput phase.
+    pub fn run_download(&mut self, enabled: bool) -> &mut Self {
+        self.run_download = enabled;
+        self
+    }
+
+    /// Enables or disables the upload throughput phase.
+    pub fn run_upload(&mut self, enabled: bool) -> &mut Self {
+        self.run_upload = enabled;
+        self
+    }
+
+    /// Sets an optional HTTP/SOCKS proxy URL.
+    pub fn proxy(&mut self, proxy: Option<String>) -> &mut Self {
+        self.proxy = proxy;
+        self
+    }
+
+    /// Sets an optional network interface or source IP to bind to.
+    pub fn interface_name(&mut self, interface: Option<String>) -> &mut Self {
+        self.interface_name = interface;
+        self
+    }
+
+    /// Sets extra HTTP headers (`Name: Value`) sent with requests.
+    pub fn headers(&mut self, headers: Vec<String>) -> &mut Self {
+        self.headers = headers;
+        self
+    }
+
     /// Validates all fields and builds a [`crate::Config`].
     ///
     /// # Errors
-    /// Returns [`ErrorKind::InvalidArgument`] if any field is out of range or the URL is invalid.
+    /// Returns [`ErrorKind::InvalidArgument`] if any field is out of range, the URL is invalid,
+    /// or all test phases are disabled.
     pub fn build(&self) -> Result<crate::Config, SpeedTestError> {
         let endpoint = EndpointUrl::try_new(&self.endpoint)?;
         let ping_count = PingCount::try_new(self.ping_count)?;
@@ -371,12 +438,24 @@ impl ConfigBuilder {
                 message: "connect timeout must be at least 1 second".to_owned(),
             });
         }
+        if !self.run_latency && !self.run_download && !self.run_upload {
+            return Err(SpeedTestError::invalid_argument(
+                "at least one test phase must be enabled",
+            ));
+        }
         Ok(crate::Config {
             endpoint: endpoint.into_string(),
             ping_count: ping_count.get(),
             stream_count: stream_count.get(),
             phase_duration: phase_duration.as_duration(),
             connect_timeout: self.connect_timeout,
+            ip_version: self.ip_version,
+            run_latency: self.run_latency,
+            run_download: self.run_download,
+            run_upload: self.run_upload,
+            proxy: self.proxy.clone(),
+            interface_name: self.interface_name.clone(),
+            headers: self.headers.clone(),
         })
     }
 }

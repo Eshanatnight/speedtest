@@ -157,7 +157,16 @@ static auto ignore_body_callback(char* /*ptr*/, std::size_t size, std::size_t nm
     return config.m_endpoint;
 }
 
-static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) -> void {
+static auto append_custom_headers(CurlSlist list, const std::vector<std::string>& headers) -> CurlSlist {
+    for (const auto& header : headers) {
+        if (!header.empty()) {
+            list.reset(curl_slist_append(list.release(), header.c_str()));
+        }
+    }
+    return list;
+}
+
+static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config, const curl_slist* headers) -> void {
     curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_MAXREDIRS, MAX_REDIRECTS);
@@ -166,6 +175,20 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) ->
     curl_easy_setopt(easy, CURLOPT_TCP_NODELAY, 1L);
     curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
+    switch (config.m_ip_version) {
+        case IpVersion::Auto: curl_easy_setopt(easy, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_WHATEVER); break;
+        case IpVersion::V4: curl_easy_setopt(easy, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4); break;
+        case IpVersion::V6: curl_easy_setopt(easy, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V6); break;
+    }
+    if (!config.m_proxy.empty()) {
+        curl_easy_setopt(easy, CURLOPT_PROXY, config.m_proxy.c_str());
+    }
+    if (!config.m_interface.empty()) {
+        curl_easy_setopt(easy, CURLOPT_INTERFACE, config.m_interface.c_str());
+    }
+    if (headers != nullptr) {
+        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
+    }
 }
 
 [[nodiscard]] static auto fetch_small_get(const SpeedTestConfig& config,
@@ -178,8 +201,9 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) ->
     if (!easy) {
         return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL handle"});
     }
+    const CurlSlist headers = append_custom_headers({}, config.m_headers);
     ResponseBuffer buf{};
-    apply_common_easy_opts(easy.get(), config);
+    apply_common_easy_opts(easy.get(), config, headers.get());
     curl_easy_setopt(easy.get(), CURLOPT_URL, url.c_str());
     curl_easy_setopt(easy.get(), CURLOPT_TIMEOUT, static_cast<long>(config.m_connect_timeout_s));
     curl_easy_setopt(easy.get(), CURLOPT_WRITEFUNCTION, write_bounded_callback);
@@ -227,7 +251,8 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config) ->
         return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL handle"});
     }
     const std::string ping_url = config.m_endpoint + "/__down?bytes=0";
-    apply_common_easy_opts(easy.get(), config);
+    const CurlSlist headers = append_custom_headers({}, config.m_headers);
+    apply_common_easy_opts(easy.get(), config, headers.get());
     curl_easy_setopt(easy.get(), CURLOPT_URL, ping_url.c_str());
     curl_easy_setopt(easy.get(), CURLOPT_TIMEOUT, PING_TIMEOUT_SECONDS);
     curl_easy_setopt(easy.get(), CURLOPT_WRITEFUNCTION, ignore_body_callback);
@@ -412,9 +437,11 @@ template <class StreamState, class InitFn, class ConfigureFn, class BytesFn, cla
     return compute_transfer_stats(samples, final_bytes, final_elapsed_s);
 }
 
-static auto configure_download_handle(DownloadStreamState& stream, const SpeedTestConfig& config) -> void {
+static auto configure_download_handle(DownloadStreamState& stream,
+                                      const SpeedTestConfig& config,
+                                      const curl_slist* headers) -> void {
     curl_easy_reset(stream.m_handle.get());
-    apply_common_easy_opts(stream.m_handle.get(), config);
+    apply_common_easy_opts(stream.m_handle.get(), config, headers);
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_URL, stream.m_url.c_str());
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_WRITEFUNCTION, discard_download_callback);
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_WRITEDATA, &stream);
@@ -426,13 +453,16 @@ static auto configure_download_handle(DownloadStreamState& stream, const SpeedTe
 [[nodiscard]] static auto measure_download(const SpeedTestConfig& config,
                                            const EmitFn& emit,
                                            const std::stop_token& stop_token) -> Result<TransferStats> {
+    const CurlSlist headers = append_custom_headers({}, config.m_headers);
     return run_multi_transfer<DownloadStreamState>(
         config, Phase::Download, "Download", emit, stop_token,
         [&config](DownloadStreamState& stream, std::size_t idx) -> void {
             stream.m_url =
                 std::format("{}/__down?bytes={}", stream_base_url(config, idx), config.m_download_chunk_bytes);
         },
-        [&config](DownloadStreamState& stream) -> void { configure_download_handle(stream, config); },
+        [&config, &headers](DownloadStreamState& stream) -> void {
+            configure_download_handle(stream, config, headers.get());
+        },
         [](const DownloadStreamState& stream) noexcept -> std::uint64_t { return stream.m_bytes; },
         [](const TransferSample& sample, double progress) noexcept -> Msg {
             return DownloadProgressedMsg{.m_sample = sample, .m_progress = progress};
@@ -443,10 +473,9 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
     -> void {
     stream.m_chunk_remaining = stream.m_chunk_size;
     curl_easy_reset(stream.m_handle.get());
-    apply_common_easy_opts(stream.m_handle.get(), config);
+    apply_common_easy_opts(stream.m_handle.get(), config, headers);
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_URL, stream.m_url.c_str());
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_POST, 1L);
-    curl_easy_setopt(stream.m_handle.get(), CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(stream.m_chunk_size));
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_READFUNCTION, upload_read_callback);
     curl_easy_setopt(stream.m_handle.get(), CURLOPT_READDATA, &stream);
@@ -461,6 +490,7 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
                                          const std::stop_token& stop_token) -> Result<TransferStats> {
     CurlSlist headers{curl_slist_append(nullptr, "Content-Type: application/octet-stream")};
     headers.reset(curl_slist_append(headers.release(), "Expect:"));
+    headers = append_custom_headers(std::move(headers), config.m_headers);
 
     return run_multi_transfer<UploadStreamState>(
         config, Phase::Upload, "Upload", emit, stop_token,
@@ -494,26 +524,38 @@ auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std:
     }
     emit(MetadataReceivedMsg{.m_metadata = meta});
 
-    const auto latency = measure_latency(config, emit, stop_token);
-    if (!latency) {
-        return std::unexpected(latency.error());
+    std::optional<LatencyStats> latency{};
+    if (config.m_run_latency) {
+        const auto lat_res = measure_latency(config, emit, stop_token);
+        if (!lat_res) {
+            return std::unexpected(lat_res.error());
+        }
+        latency = *lat_res;
     }
 
-    const auto download = measure_download(config, emit, stop_token);
-    if (!download) {
-        return std::unexpected(download.error());
+    std::optional<TransferStats> download{};
+    if (config.m_run_download) {
+        const auto dl_res = measure_download(config, emit, stop_token);
+        if (!dl_res) {
+            return std::unexpected(dl_res.error());
+        }
+        download = *dl_res;
     }
 
-    const auto upload = measure_upload(config, emit, stop_token);
-    if (!upload) {
-        return std::unexpected(upload.error());
+    std::optional<TransferStats> upload{};
+    if (config.m_run_upload) {
+        const auto ul_res = measure_upload(config, emit, stop_token);
+        if (!ul_res) {
+            return std::unexpected(ul_res.error());
+        }
+        upload = *ul_res;
     }
 
     TestResult result{
         .m_metadata = meta,
-        .m_latency = *latency,
-        .m_download = *download,
-        .m_upload = *upload,
+        .m_latency = latency,
+        .m_download = download,
+        .m_upload = upload,
         .m_endpoint = config.m_endpoint,
         .m_streams = config.m_stream_count,
     };

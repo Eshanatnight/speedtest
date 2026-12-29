@@ -83,6 +83,34 @@ TEST_CASE("parse_cli rejects invalid options and values", "[parse]") {
     CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--endpoint", "https://"}).has_value());
     CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--endpoint", "https://bad host.test"}).has_value());
     CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--wat"}).has_value());
+    CHECK_FALSE(parse_cli(std::vector<std::string_view>{"-4", "-6"}).has_value());
+    CHECK_FALSE(
+        parse_cli(std::vector<std::string_view>{"--skip-latency", "--skip-download", "--skip-upload"}).has_value());
+    CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--header", "missing-colon"}).has_value());
+    CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--proxy", "http://bad proxy"}).has_value());
+}
+
+TEST_CASE("parse_cli supports IP version, selective phases, and network options", "[parse]") {
+    const std::vector<std::string_view> args{
+        "-4",       "--latency-only", "--proxy",  "http://127.0.0.1:8080",     "--interface", "en0",
+        "--header", "X-Test: 1",      "--header", "Authorization: Bearer abc",
+    };
+    const auto opts = parse_cli(args);
+    REQUIRE(opts.has_value());
+    CHECK(opts->m_config.m_ip_version == IpVersion::V4);
+    CHECK(opts->m_config.m_run_latency);
+    CHECK_FALSE(opts->m_config.m_run_download);
+    CHECK_FALSE(opts->m_config.m_run_upload);
+    CHECK(opts->m_config.m_proxy == "http://127.0.0.1:8080");
+    CHECK(opts->m_config.m_interface == "en0");
+    REQUIRE(opts->m_config.m_headers.size() == 2);
+    CHECK(opts->m_config.m_headers[0] == "X-Test: 1");
+
+    const auto v6 = parse_cli(std::vector<std::string_view>{"--ipv6", "--skip-upload"});
+    REQUIRE(v6.has_value());
+    CHECK(v6->m_config.m_ip_version == IpVersion::V6);
+    CHECK(v6->m_config.m_run_download);
+    CHECK_FALSE(v6->m_config.m_run_upload);
 }
 
 TEST_CASE("metadata and server-timing parsers extract fields safely", "[parse]") {

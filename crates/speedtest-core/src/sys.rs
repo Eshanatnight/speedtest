@@ -31,6 +31,10 @@ pub const SP_RUN_CANCELLED: c_int = 1;
 pub const SP_RUN_ERROR: c_int = -1;
 pub const SP_RUN_BUSY: c_int = -2;
 
+pub const SP_IP_AUTO: u8 = 0;
+pub const SP_IP_V4: u8 = 1;
+pub const SP_IP_V6: u8 = 2;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SpConfig {
@@ -39,6 +43,15 @@ pub struct SpConfig {
     pub stream_count: usize,
     pub phase_duration_s: u64,
     pub connect_timeout_s: usize,
+    pub ip_version: u8,
+    pub skip_latency: u8,
+    pub skip_download: u8,
+    pub skip_upload: u8,
+    pub _pad: [u8; 4],
+    pub proxy: *const c_char,
+    pub interface_name: *const c_char,
+    pub headers: *const *const c_char,
+    pub headers_len: usize,
 }
 
 #[repr(C)]
