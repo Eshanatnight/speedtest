@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -14,15 +14,19 @@ use gpui_kit::{
     linear_gradient, prelude::FluentBuilder as _, px, relative,
 };
 use speedtest_core::{
-    Config, Event, LatencyStats, Model, ModelSnapshot, Phase, Runner, TransferSample,
-    TransferStats, compute_histogram, compute_quality_rating, default_endpoint, dial_ceiling_mbps,
-    format_axis_ms, format_axis_speed, format_bytes, format_location, format_speed, nice_axis_max,
-    validate_endpoint, version,
+    BackendKind, Config, Event, LatencyStats, Model, ModelSnapshot, Phase, Runner, TransferSample,
+    TransferStats, compute_bufferbloat_rating, compute_histogram, compute_quality_rating,
+    dial_ceiling_mbps, format_axis_ms, format_axis_speed, format_bytes, format_location,
+    nice_axis_max, validate_endpoint, version,
 };
 
 use crate::charts::{
     TransferChartSpec, latency_chart_canvas, overlay_chart_canvas, speed_dial_canvas,
     transfer_chart_canvas, whisker_bar_canvas,
+};
+use crate::prefs::{
+    GuiPreferences, ThemeChoice, format_csv_export, format_markdown_summary, load_preferences,
+    save_preferences, write_export_file,
 };
 use crate::theme::{Palette, SeriesPalette};
 
@@ -83,6 +87,7 @@ struct TransferCardSpec<'a> {
 /// Interactive desktop view for running and visualizing speed tests.
 pub struct SpeedTestView {
     theme: Palette,
+    prefs: GuiPreferences,
     config: Config,
     model: Model,
     snapshot: ModelSnapshot,
@@ -91,7 +96,7 @@ pub struct SpeedTestView {
     show_settings: bool,
     endpoint_input: Entity<InputState>,
     endpoint_error: Option<String>,
-    copied_feedback: bool,
+    status_feedback: Option<String>,
     pulse_frame: u64,
     focus_handle: FocusHandle,
     active_run_id: u64,
@@ -103,20 +108,27 @@ pub struct SpeedTestView {
 impl SpeedTestView {
     /// Creates a new view and immediately begins a speed test.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let config = Config::new();
+        let prefs = load_preferences();
+        let theme = match prefs.theme {
+            ThemeChoice::Dark => Palette::dark(),
+            ThemeChoice::Light => Palette::light(),
+        };
+        let config = prefs.to_config();
+        let initial_endpoint = config.endpoint.clone();
         let model = Model::new(&config).expect("initial speedtest model allocation");
         let snapshot = model.snapshot();
         let runner = Arc::new(Runner::new().expect("speedtest runner allocation"));
         let endpoint_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value(default_endpoint())
+                .default_value(initial_endpoint)
                 .placeholder("https://speed.cloudflare.com")
         });
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
         let mut view = Self {
-            theme: Palette::dark(),
+            theme,
+            prefs,
             config,
             model,
             snapshot,
@@ -125,7 +137,7 @@ impl SpeedTestView {
             show_settings: false,
             endpoint_input,
             endpoint_error: None,
-            copied_feedback: false,
+            status_feedback: None,
             pulse_frame: 0,
             focus_handle,
             active_run_id: 0,
@@ -136,6 +148,71 @@ impl SpeedTestView {
         view.start_pulse_loop(cx);
         view.start_run(cx);
         view
+    }
+
+    fn persist_prefs(&mut self) {
+        self.prefs.sync_from_config(&self.config);
+        save_preferences(&self.prefs);
+    }
+
+    fn set_feedback(&mut self, msg: String, cx: &mut Context<Self>) {
+        self.status_feedback = Some(msg);
+        self._copy_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPY_RESET_DELAY).await;
+            let _ = this.update(cx, |view, cx| {
+                view.status_feedback = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        self.prefs.theme = self.prefs.theme.toggled();
+        self.theme = match self.prefs.theme {
+            ThemeChoice::Dark => Palette::dark(),
+            ThemeChoice::Light => Palette::light(),
+        };
+        let mode = match self.prefs.theme {
+            ThemeChoice::Dark => ThemeMode::Dark,
+            ThemeChoice::Light => ThemeMode::Light,
+        };
+        Theme::change(mode, None, cx);
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    fn cycle_unit(&mut self, cx: &mut Context<Self>) {
+        self.prefs.unit = self.prefs.unit.next();
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    fn toggle_privacy(&mut self, cx: &mut Context<Self>) {
+        self.prefs.privacy = self.prefs.privacy.toggled();
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    fn set_backend(&mut self, backend: BackendKind, cx: &mut Context<Self>) {
+        self.config.backend = backend;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    fn start_single_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
+        let prev = (
+            self.config.run_latency,
+            self.config.run_download,
+            self.config.run_upload,
+        );
+        self.config.run_latency = phase == Phase::Ping;
+        self.config.run_download = phase == Phase::Download;
+        self.config.run_upload = phase == Phase::Upload;
+        self.start_run(cx);
+        self.config.run_latency = prev.0;
+        self.config.run_download = prev.1;
+        self.config.run_upload = prev.2;
     }
 
     /// Cancels any active run (called on window close).
@@ -249,15 +326,27 @@ impl SpeedTestView {
 
     fn apply_preset_quick(&mut self, cx: &mut Context<Self>) {
         self.config = Config::quick(self.config.endpoint.clone());
+        self.persist_prefs();
         cx.notify();
     }
 
     fn apply_preset_standard(&mut self, cx: &mut Context<Self>) {
         let endpoint = self.config.endpoint.clone();
+        let backend = self.config.backend;
         self.config = Config {
             endpoint,
+            backend,
             ..Config::new()
         };
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    fn apply_preset_thorough(&mut self, cx: &mut Context<Self>) {
+        self.config.ping_count = 20;
+        self.config.stream_count = 6;
+        self.config.phase_duration = Duration::from_secs(12);
+        self.persist_prefs();
         cx.notify();
     }
 
@@ -285,21 +374,44 @@ impl SpeedTestView {
                 self.config.phase_duration = Duration::from_secs(next);
             }
         }
+        self.persist_prefs();
         cx.notify();
     }
 
     fn copy_json(&mut self, cx: &mut Context<Self>) {
         let json = self.model.to_json();
         cx.write_to_clipboard(ClipboardItem::new_string(json));
-        self.copied_feedback = true;
-        self._copy_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPY_RESET_DELAY).await;
-            let _ = this.update(cx, |view, cx| {
-                view.copied_feedback = false;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.set_feedback("Copied JSON ✓".to_owned(), cx);
+    }
+
+    fn copy_markdown(&mut self, cx: &mut Context<Self>) {
+        let md = format_markdown_summary(&self.snapshot, self.prefs.unit, self.prefs.privacy);
+        cx.write_to_clipboard(ClipboardItem::new_string(md));
+        self.set_feedback("Copied Markdown ✓".to_owned(), cx);
+    }
+
+    fn save_json(&mut self, cx: &mut Context<Self>) {
+        let json = self.model.to_json();
+        let msg = match write_export_file("json", &json) {
+            Ok(path) => format!(
+                "Saved {}",
+                path.file_name().and_then(|n| n.to_str()).unwrap_or("JSON")
+            ),
+            Err(err) => err,
+        };
+        self.set_feedback(msg, cx);
+    }
+
+    fn save_csv(&mut self, cx: &mut Context<Self>) {
+        let csv = format_csv_export(&self.snapshot, self.prefs.privacy);
+        let msg = match write_export_file("csv", &csv) {
+            Ok(path) => format!(
+                "Saved {}",
+                path.file_name().and_then(|n| n.to_str()).unwrap_or("CSV")
+            ),
+            Err(err) => err,
+        };
+        self.set_feedback(msg, cx);
     }
 
     fn handle_key_down(
@@ -444,6 +556,31 @@ impl SpeedTestView {
                     .items_center()
                     .gap_2()
                     .child(
+                        Button::new("btn-theme")
+                            .ghost()
+                            .small()
+                            .label(self.prefs.theme.toggle_label())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
+                    )
+                    .child(
+                        Button::new("btn-unit")
+                            .ghost()
+                            .small()
+                            .label(self.prefs.unit.label())
+                            .on_click(cx.listener(|this, _, _, cx| this.cycle_unit(cx))),
+                    )
+                    .child(
+                        Button::new("btn-privacy")
+                            .ghost()
+                            .small()
+                            .label(if self.prefs.privacy.is_redacted() {
+                                "Show IP"
+                            } else {
+                                "Hide IP"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_privacy(cx))),
+                    )
+                    .child(
                         Button::new("btn-settings")
                             .ghost()
                             .small()
@@ -461,12 +598,15 @@ impl SpeedTestView {
                         Button::new("btn-copy-json")
                             .ghost()
                             .small()
-                            .label(if self.copied_feedback {
-                                "Copied JSON ✓"
-                            } else {
-                                "Copy JSON"
-                            })
+                            .label(self.status_feedback.as_deref().unwrap_or("Copy JSON"))
                             .on_click(cx.listener(|this, _, _, cx| this.copy_json(cx))),
+                    )
+                    .child(
+                        Button::new("btn-copy-md")
+                            .ghost()
+                            .small()
+                            .label("Copy MD")
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_markdown(cx))),
                     )
                     .when(running, |this| {
                         this.child(
@@ -716,6 +856,114 @@ impl SpeedTestView {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.apply_preset_quick(cx)),
                                     ),
+                            )
+                            .child(
+                                Button::new("preset-thorough")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Thorough")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.apply_preset_thorough(cx)
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(div().text_xs().text_color(t.text_muted).child("Backend"))
+                            .child(
+                                Button::new("backend-cf")
+                                    .with_variant(
+                                        if self.config.backend == BackendKind::Cloudflare {
+                                            gpui_kit::component::button::ButtonVariant::Secondary
+                                        } else {
+                                            gpui_kit::component::button::ButtonVariant::Ghost
+                                        },
+                                    )
+                                    .xsmall()
+                                    .label("CF")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_backend(BackendKind::Cloudflare, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("backend-ls")
+                                    .with_variant(
+                                        if self.config.backend == BackendKind::LibreSpeed {
+                                            gpui_kit::component::button::ButtonVariant::Secondary
+                                        } else {
+                                            gpui_kit::component::button::ButtonVariant::Ghost
+                                        },
+                                    )
+                                    .xsmall()
+                                    .label("Libre")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_backend(BackendKind::LibreSpeed, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("backend-gen")
+                                    .with_variant(if self.config.backend == BackendKind::Generic {
+                                        gpui_kit::component::button::ButtonVariant::Secondary
+                                    } else {
+                                        gpui_kit::component::button::ButtonVariant::Ghost
+                                    })
+                                    .xsmall()
+                                    .label("Generic")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_backend(BackendKind::Generic, cx)
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("run-ping-only")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Ping Only")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_single_phase(Phase::Ping, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("run-dl-only")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("DL Only")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_single_phase(Phase::Download, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("run-ul-only")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("UL Only")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_single_phase(Phase::Upload, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("save-json")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Save JSON")
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_json(cx))),
+                            )
+                            .child(
+                                Button::new("save-csv")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Save CSV")
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_csv(cx))),
                             ),
                     )
                     .child(
@@ -769,12 +1017,12 @@ impl SpeedTestView {
         let t = self.theme;
         let ceiling = dial_ceiling_mbps(current_mbps.max(peak_mbps));
         let headline = if has_value {
-            format_speed(current_mbps)
+            self.prefs.unit.format_speed(current_mbps)
         } else {
             "—".to_owned()
         };
         let avg_text = avg_mbps
-            .map(|a| format!("avg {}", format_speed(a)))
+            .map(|a| format!("avg {}", self.prefs.unit.format_speed(a)))
             .unwrap_or_else(|| "avg —".to_owned());
         let peak_text = if peak_mbps > 0.0 {
             format!("pk {}", format_axis_speed(peak_mbps))
@@ -903,15 +1151,32 @@ impl SpeedTestView {
                 )
         };
 
-        let ip = if s.metadata.ip.is_empty() {
+        let ip = if self.prefs.privacy.is_redacted() {
+            "redacted".to_owned()
+        } else if s.metadata.ip.is_empty() {
             "discovering...".to_owned()
         } else {
             s.metadata.ip.clone()
         };
-        let isp = if s.metadata.isp.is_empty() {
+        let isp = if self.prefs.privacy.is_redacted() {
+            "redacted".to_owned()
+        } else if s.metadata.isp.is_empty() {
             "—".to_owned()
         } else {
             s.metadata.isp.clone()
+        };
+        let bloat = compute_bufferbloat_rating(
+            s.latency.as_ref(),
+            s.download_loaded_latency.as_ref(),
+            s.upload_loaded_latency.as_ref(),
+        );
+        let proto = if s.metadata.http_version.is_empty() {
+            "—".to_owned()
+        } else {
+            format!(
+                "{} · dns {:.0}ms · tls {:.0}ms",
+                s.metadata.http_version, s.metadata.dns_ms, s.metadata.tls_handshake_ms
+            )
         };
         let loc = format_location(&s.metadata);
         let cfg_text = format!(
@@ -970,6 +1235,15 @@ impl SpeedTestView {
                 .child(kv("IP", ip, t.text))
                 .child(kv("ISP", isp, t.text))
                 .child(kv("Location", loc, t.text))
+                .child(kv("Proto", proto, t.text_muted))
+                .when_some(bloat, |el, b| {
+                    let bcol = t.grade_color(b.grade);
+                    el.child(kv(
+                        "Bloat",
+                        format!("{} (+{:.1} ms)", b.grade, b.delta_ms),
+                        bcol,
+                    ))
+                })
                 .child(kv("Config", cfg_text, t.text_muted)),
         )
         .child(
@@ -1026,9 +1300,9 @@ impl SpeedTestView {
             .max(elapsed_s)
             .max(1.0);
         let headline = if is_active {
-            format_speed(current_mbps)
+            self.prefs.unit.format_speed(current_mbps)
         } else if let Some(st) = stats {
-            format_speed(st.mbps)
+            self.prefs.unit.format_speed(st.mbps)
         } else {
             String::new()
         };
@@ -1155,16 +1429,20 @@ impl SpeedTestView {
         };
 
         let dl_lbl = if dl_active {
-            format_speed(s.download_current_mbps)
+            self.prefs.unit.format_speed(s.download_current_mbps)
         } else {
-            s.download
-                .map_or_else(|| "—".to_owned(), |st| format_speed(st.mbps))
+            s.download.map_or_else(
+                || "—".to_owned(),
+                |st| self.prefs.unit.format_speed(st.mbps),
+            )
         };
         let ul_lbl = if ul_active {
-            format_speed(s.upload_current_mbps)
+            self.prefs.unit.format_speed(s.upload_current_mbps)
         } else {
-            s.upload
-                .map_or_else(|| "—".to_owned(), |st| format_speed(st.mbps))
+            s.upload.map_or_else(
+                || "—".to_owned(),
+                |st| self.prefs.unit.format_speed(st.mbps),
+            )
         };
 
         card(t, border)

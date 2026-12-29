@@ -11,7 +11,9 @@ name = "sp-gui"
 path = "src/main.rs"
 
 [dependencies]
-speedtest-core.workspace = true
+speedtest-core = { workspace = true, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
 gpui-kit.workspace = true
 async-channel.workspace = true
 

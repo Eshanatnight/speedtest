@@ -2,6 +2,7 @@
 
 mod app;
 mod charts;
+mod prefs;
 mod theme;
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
@@ -10,6 +11,7 @@ use gpui_kit::{
 };
 
 use app::SpeedTestView;
+use prefs::{ThemeChoice, load_preferences};
 
 const DEFAULT_WINDOW_W: f32 = 1120.0;
 const DEFAULT_WINDOW_H: f32 = 760.0;
@@ -19,7 +21,12 @@ const MIN_WINDOW_H: f32 = 620.0;
 fn main() {
     gpui_kit::application().run(|cx: &mut App| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        let initial_prefs = load_preferences();
+        let initial_mode = match initial_prefs.theme {
+            ThemeChoice::Dark => ThemeMode::Dark,
+            ThemeChoice::Light => ThemeMode::Light,
+        };
+        Theme::change(initial_mode, None, cx);
 
         let bounds = Bounds::centered(None, size(px(DEFAULT_WINDOW_W), px(DEFAULT_WINDOW_H)), cx);
         let options = WindowOptions {
