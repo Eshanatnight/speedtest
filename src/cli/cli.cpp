@@ -38,6 +38,8 @@ static constexpr std::array<std::string_view, 10> CLI_SPINNER_FRAMES = {
 static constexpr double PERCENT_SCALE = 100.0;
 static constexpr std::size_t CLI_BAR_WIDTH = 22;
 static constexpr std::size_t UTF8_BLOCK_BYTES = 3;
+static constexpr unsigned char ASCII_CTL_LIMIT = 0x20U;
+static constexpr unsigned char ASCII_DEL = 0x7fU;
 
 [[nodiscard]] static auto
 parse_bounded_size(std::string_view text, std::string_view name, std::size_t min_val, std::size_t max_val)
@@ -78,12 +80,36 @@ namespace {
 struct CliParseState {
     CliOptions m_options;
     bool m_saw_mode = false;
+    bool m_saw_ip = false;
     bool m_saw_pings = false;
     bool m_saw_streams = false;
     bool m_saw_duration = false;
     bool m_stop = false;
 };
+
+struct OptionFlag {
+    std::string_view m_name;
+};
 } // namespace
+
+[[nodiscard]] static auto has_ctl_chars(std::string_view text) noexcept -> bool {
+    return std::ranges::any_of(text, [](char chr) -> bool {
+        const auto code = static_cast<unsigned char>(chr);
+        return code < ASCII_CTL_LIMIT || code == ASCII_DEL;
+    });
+}
+
+[[nodiscard]] static auto set_ip_version(CliParseState& state, IpVersion version) -> Result<void> {
+    if (state.m_saw_ip && state.m_options.m_config.m_ip_version != version) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message = "Options --ipv4 (-4) and --ipv6 (-6) are mutually exclusive",
+        });
+    }
+    state.m_options.m_config.m_ip_version = version;
+    state.m_saw_ip = true;
+    return {};
+}
 
 [[nodiscard]] static auto set_cli_mode(CliParseState& state, OutputMode mode) -> Result<void> {
     if (mode == OutputMode::Help || mode == OutputMode::Version) {
@@ -100,6 +126,27 @@ struct CliParseState {
     state.m_options.m_mode = mode;
     state.m_saw_mode = true;
     return {};
+}
+
+[[nodiscard]] static auto validate_token(std::string_view value, OptionFlag flag) -> Result<std::string> {
+    if (value.empty() || has_ctl_chars(value) || value.contains(' ')) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message =
+                std::format("Invalid {} value (must be non-empty without whitespace or control chars)", flag.m_name),
+        });
+    }
+    return std::string{value};
+}
+
+[[nodiscard]] static auto validate_header(std::string_view value) -> Result<std::string> {
+    if (value.empty() || has_ctl_chars(value) || !value.contains(':')) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message = "Invalid --header value (expected 'Name: Value')",
+        });
+    }
+    return std::string{value};
 }
 
 [[nodiscard]] static auto parse_cli_value_option(std::string_view arg,
@@ -140,12 +187,27 @@ struct CliParseState {
         return {};
     }
     if (arg == "--endpoint" || arg == "--server") {
-        const auto parsed = take_value(args, idx, arg).and_then(validate_endpoint);
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        state.m_options.m_config.m_endpoint = *parsed;
-        return {};
+        return take_value(args, idx, arg).and_then(validate_endpoint).transform([&](std::string url) -> void {
+            state.m_options.m_config.m_endpoint = std::move(url);
+        });
+    }
+    if (arg == "--proxy") {
+        return take_value(args, idx, arg)
+            .and_then(
+                [](std::string_view val) -> Result<std::string> { return validate_token(val, OptionFlag{"--proxy"}); })
+            .transform([&](std::string val) -> void { state.m_options.m_config.m_proxy = std::move(val); });
+    }
+    if (arg == "--interface") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<std::string> {
+                return validate_token(val, OptionFlag{"--interface"});
+            })
+            .transform([&](std::string val) -> void { state.m_options.m_config.m_interface = std::move(val); });
+    }
+    if (arg == "--header") {
+        return take_value(args, idx, arg).and_then(validate_header).transform([&](std::string val) -> void {
+            state.m_options.m_config.m_headers.push_back(std::move(val));
+        });
     }
     return std::unexpected(AppError{
         .m_kind = ErrorKind::InvalidArgument,
@@ -183,6 +245,30 @@ parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std:
         state.m_options.m_quick = true;
         return {};
     }
+    if (arg == "-4" || arg == "--ipv4") {
+        return set_ip_version(state, IpVersion::V4);
+    }
+    if (arg == "-6" || arg == "--ipv6") {
+        return set_ip_version(state, IpVersion::V6);
+    }
+    if (arg == "--skip-latency") {
+        state.m_options.m_config.m_run_latency = false;
+        return {};
+    }
+    if (arg == "--skip-download") {
+        state.m_options.m_config.m_run_download = false;
+        return {};
+    }
+    if (arg == "--skip-upload") {
+        state.m_options.m_config.m_run_upload = false;
+        return {};
+    }
+    if (arg == "--latency-only") {
+        state.m_options.m_config.m_run_latency = true;
+        state.m_options.m_config.m_run_download = false;
+        state.m_options.m_config.m_run_upload = false;
+        return {};
+    }
     return parse_cli_value_option(arg, args, idx, state);
 }
 
@@ -194,6 +280,14 @@ auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions> {
             return std::unexpected(res.error());
         }
         if (state.m_stop) {
+            if (!state.m_options.m_config.m_run_latency && !state.m_options.m_config.m_run_download &&
+                !state.m_options.m_config.m_run_upload) {
+                return std::unexpected(AppError{
+                    .m_kind = ErrorKind::InvalidArgument,
+                    .m_message = "At least one test phase (latency, download, or upload) must be enabled",
+                });
+            }
+
             return state.m_options;
         }
     }
@@ -208,6 +302,14 @@ auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions> {
         if (!state.m_saw_duration) {
             state.m_options.m_config.m_phase_duration = std::chrono::seconds{QUICK_DURATION_SECONDS};
         }
+    }
+
+    if (!state.m_options.m_config.m_run_latency && !state.m_options.m_config.m_run_download &&
+        !state.m_options.m_config.m_run_upload) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message = "At least one test phase (latency, download, or upload) must be enabled",
+        });
     }
 
     return state.m_options;
@@ -229,6 +331,15 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
                        "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
                        "  --endpoint <url>    Base URL (default: {1})\n"
+                       "  -4, --ipv4          Force IPv4\n"
+                       "  -6, --ipv6          Force IPv6\n"
+                       "  --latency-only      Run only latency probes\n"
+                       "  --skip-latency      Skip latency phase\n"
+                       "  --skip-download     Skip download phase\n"
+                       "  --skip-upload       Skip upload phase\n"
+                       "  --proxy <url>       HTTP/SOCKS proxy URL\n"
+                       "  --interface <name>  Bind to network interface or IP\n"
+                       "  --header <k: v>     Extra HTTP header (repeatable)\n"
                        "  --color             Force ANSI colors\n"
                        "  --no-color          Disable ANSI colors\n"
                        "  -v, --version       Show version\n"

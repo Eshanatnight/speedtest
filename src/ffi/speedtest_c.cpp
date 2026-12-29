@@ -98,6 +98,30 @@ static auto to_cpp_config(const SpConfig* cfg) -> speedtest::SpeedTestConfig {
     if (cfg->connect_timeout_s > 0) {
         out.m_connect_timeout_s = cfg->connect_timeout_s;
     }
+    switch (cfg->ip_version) {
+        case SP_IP_V4: out.m_ip_version = speedtest::IpVersion::V4; break;
+        case SP_IP_V6: out.m_ip_version = speedtest::IpVersion::V6; break;
+        case SP_IP_AUTO:
+        default: out.m_ip_version = speedtest::IpVersion::Auto; break;
+    }
+    out.m_run_latency = cfg->skip_latency == 0;
+    out.m_run_download = cfg->skip_download == 0;
+    out.m_run_upload = cfg->skip_upload == 0;
+    if (const auto proxy = safe_sv(cfg->proxy); !proxy.empty()) {
+        out.m_proxy = std::string{proxy};
+    }
+    if (const auto iface = safe_sv(cfg->interface_name); !iface.empty()) {
+        out.m_interface = std::string{iface};
+    }
+    if (cfg->headers != nullptr && cfg->headers_len > 0) {
+        const std::span<const char* const> raw_headers{cfg->headers, cfg->headers_len};
+        out.m_headers.reserve(raw_headers.size());
+        for (const char* raw_hdr : raw_headers) {
+            if (const auto hdr = safe_sv(raw_hdr); !hdr.empty()) {
+                out.m_headers.emplace_back(hdr);
+            }
+        }
+    }
     return out;
 }
 

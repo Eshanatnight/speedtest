@@ -38,6 +38,12 @@ typedef enum SpEventKind {
     SP_EVENT_CANCELLED = 7
 } SpEventKind;
 
+typedef enum SpIpVersion {
+    SP_IP_AUTO = 0,
+    SP_IP_V4 = 1,
+    SP_IP_V6 = 2
+} SpIpVersion;
+
 /* All string fields are borrowed for the duration of the call/callback. */
 typedef struct SpConfig {
     const char* endpoint;       /* NULL or empty uses default endpoint. */
@@ -45,6 +51,15 @@ typedef struct SpConfig {
     size_t stream_count;        /* 0 uses default. */
     uint64_t phase_duration_s;  /* 0 uses default. */
     size_t connect_timeout_s;   /* 0 uses default. */
+    uint8_t ip_version;         /* SpIpVersion value. */
+    uint8_t skip_latency;       /* Non-zero skips latency phase. */
+    uint8_t skip_download;      /* Non-zero skips download phase. */
+    uint8_t skip_upload;        /* Non-zero skips upload phase. */
+    uint8_t _pad[4];
+    const char* proxy;          /* NULL or empty disables explicit proxy. */
+    const char* interface_name; /* NULL or empty uses OS routing. */
+    const char* const* headers; /* Optional array of "Name: Value" strings. */
+    size_t headers_len;
 } SpConfig;
 
 typedef struct SpMetadata {

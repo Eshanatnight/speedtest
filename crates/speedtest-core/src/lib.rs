@@ -5,8 +5,8 @@ mod sys;
 
 pub use config::{
     ConfigBuilder, DEFAULT_CONNECT_TIMEOUT_S, DEFAULT_DURATION_S, DEFAULT_PINGS, DEFAULT_STREAMS,
-    EndpointUrl, MAX_DURATION_S, MAX_PINGS, MAX_STREAMS, MIN_DURATION_S, MIN_PINGS, MIN_STREAMS,
-    PhaseDuration, PingCount, StreamCount,
+    EndpointUrl, IpVersion, MAX_DURATION_S, MAX_PINGS, MAX_STREAMS, MIN_DURATION_S, MIN_PINGS,
+    MIN_STREAMS, PhaseDuration, PingCount, StreamCount,
 };
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -18,10 +18,11 @@ use sys::{
     SP_ERROR_CANCELLED, SP_ERROR_INTERNAL, SP_ERROR_INVALID_ARGUMENT, SP_ERROR_NETWORK,
     SP_ERROR_TERMINAL, SP_EVENT_CANCELLED, SP_EVENT_DOWNLOAD_PROGRESSED, SP_EVENT_FAILED,
     SP_EVENT_FINISHED, SP_EVENT_METADATA_RECEIVED, SP_EVENT_PHASE_CHANGED, SP_EVENT_PING_SAMPLED,
-    SP_EVENT_UPLOAD_PROGRESSED, SP_PHASE_CANCELLED, SP_PHASE_COMPLETE, SP_PHASE_DOWNLOAD,
-    SP_PHASE_FAILED, SP_PHASE_IDLE, SP_PHASE_METADATA, SP_PHASE_PING, SP_PHASE_UPLOAD, SP_RUN_BUSY,
-    SP_RUN_CANCELLED, SP_RUN_COMPLETED, SP_RUN_ERROR, SpConfig, SpEvent, SpLatencyStats,
-    SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot, SpTransferSample, SpTransferStats,
+    SP_EVENT_UPLOAD_PROGRESSED, SP_IP_AUTO, SP_IP_V4, SP_IP_V6, SP_PHASE_CANCELLED,
+    SP_PHASE_COMPLETE, SP_PHASE_DOWNLOAD, SP_PHASE_FAILED, SP_PHASE_IDLE, SP_PHASE_METADATA,
+    SP_PHASE_PING, SP_PHASE_UPLOAD, SP_RUN_BUSY, SP_RUN_CANCELLED, SP_RUN_COMPLETED, SP_RUN_ERROR,
+    SpConfig, SpEvent, SpLatencyStats, SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot,
+    SpTransferSample, SpTransferStats,
 };
 
 const FORMAT_BUF_CAP: usize = 256;
@@ -177,6 +178,13 @@ pub struct Config {
     pub stream_count: usize,
     pub phase_duration: Duration,
     pub connect_timeout: Duration,
+    pub ip_version: IpVersion,
+    pub run_latency: bool,
+    pub run_download: bool,
+    pub run_upload: bool,
+    pub proxy: Option<String>,
+    pub interface_name: Option<String>,
+    pub headers: Vec<String>,
 }
 
 impl Default for Config {
@@ -201,6 +209,13 @@ impl Config {
             stream_count: 4,
             phase_duration: Duration::from_secs(8),
             connect_timeout: Duration::from_secs(10),
+            ip_version: IpVersion::Auto,
+            run_latency: true,
+            run_download: true,
+            run_upload: true,
+            proxy: None,
+            interface_name: None,
+            headers: Vec::new(),
         }
     }
 
@@ -213,20 +228,67 @@ impl Config {
             stream_count: 2,
             phase_duration: Duration::from_secs(4),
             connect_timeout: Duration::from_secs(10),
+            ip_version: IpVersion::Auto,
+            run_latency: true,
+            run_download: true,
+            run_upload: true,
+            proxy: None,
+            interface_name: None,
+            headers: Vec::new(),
         }
     }
 
     fn with_c_config<R>(&self, f: impl FnOnce(&SpConfig) -> R) -> Result<R, SpeedTestError> {
-        let c_endpoint = CString::new(self.endpoint.as_str()).map_err(|_| SpeedTestError {
-            kind: ErrorKind::InvalidArgument,
-            message: "endpoint contains an interior NUL byte".to_owned(),
-        })?;
+        let c_endpoint = CString::new(self.endpoint.as_str())
+            .map_err(|_| SpeedTestError::invalid_argument("endpoint contains an interior NUL"))?;
+        let c_proxy = self
+            .proxy
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| SpeedTestError::invalid_argument("proxy contains an interior NUL"))?;
+        let c_iface = self
+            .interface_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| SpeedTestError::invalid_argument("interface contains an interior NUL"))?;
+        let c_headers: Vec<CString> = self
+            .headers
+            .iter()
+            .map(|h| {
+                CString::new(h.as_str()).map_err(|_| {
+                    SpeedTestError::invalid_argument("header contains an interior NUL")
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let header_ptrs: Vec<*const c_char> = c_headers.iter().map(|h| h.as_ptr()).collect();
+        let ip_version = match self.ip_version {
+            IpVersion::Auto => SP_IP_AUTO,
+            IpVersion::V4 => SP_IP_V4,
+            IpVersion::V6 => SP_IP_V6,
+        };
         let raw = SpConfig {
             endpoint: c_endpoint.as_ptr(),
             ping_count: self.ping_count,
             stream_count: self.stream_count,
             phase_duration_s: self.phase_duration.as_secs().max(1),
             connect_timeout_s: usize::try_from(self.connect_timeout.as_secs()).unwrap_or(10),
+            ip_version,
+            skip_latency: u8::from(!self.run_latency),
+            skip_download: u8::from(!self.run_download),
+            skip_upload: u8::from(!self.run_upload),
+            _pad: [0; 4],
+            proxy: c_proxy.as_deref().map_or(std::ptr::null(), CStr::as_ptr),
+            interface_name: c_iface.as_deref().map_or(std::ptr::null(), CStr::as_ptr),
+            headers: if header_ptrs.is_empty() {
+                std::ptr::null()
+            } else {
+                header_ptrs.as_ptr()
+            },
+            headers_len: header_ptrs.len(),
         };
         Ok(f(&raw))
     }

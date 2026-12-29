@@ -47,6 +47,12 @@ struct AppError {
 
 template <class T> using Result = std::expected<T, AppError>;
 
+enum class IpVersion : std::uint8_t {
+    Auto,
+    V4,
+    V6,
+};
+
 struct SpeedTestConfig {
     std::string m_endpoint{DEFAULT_ENDPOINT};
     std::size_t m_ping_count = DEFAULT_PING_COUNT;
@@ -55,6 +61,13 @@ struct SpeedTestConfig {
     std::size_t m_upload_chunk_bytes = DEFAULT_UPLOAD_CHUNK_MIB * BYTES_PER_MIB;
     std::size_t m_download_chunk_bytes = DEFAULT_DOWNLOAD_CHUNK_MIB * BYTES_PER_MIB;
     std::size_t m_connect_timeout_s = DEFAULT_CONNECT_TIMEOUT_SECONDS;
+    IpVersion m_ip_version = IpVersion::Auto;
+    bool m_run_latency = true;
+    bool m_run_download = true;
+    bool m_run_upload = true;
+    std::string m_proxy{};
+    std::string m_interface{};
+    std::vector<std::string> m_headers{};
 };
 
 struct TerminalSize {
