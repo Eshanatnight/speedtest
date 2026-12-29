@@ -185,10 +185,31 @@ struct OptionFlag {
     });
 }
 
+[[nodiscard]] static auto parse_backend(std::string_view text) -> Result<BackendKind> {
+    if (text == "cloudflare") {
+        return BackendKind::Cloudflare;
+    }
+    if (text == "librespeed") {
+        return BackendKind::LibreSpeed;
+    }
+    if (text == "generic") {
+        return BackendKind::Generic;
+    }
+    return std::unexpected(AppError{
+        .m_kind = ErrorKind::InvalidArgument,
+        .m_message = std::format("Invalid --backend value '{}' (expected cloudflare, librespeed, or generic)", text),
+    });
+}
+
 [[nodiscard]] static auto parse_extended_value_option(std::string_view arg,
                                                       std::span<const std::string_view> args,
                                                       std::size_t& idx,
                                                       CliParseState& state) -> Result<void> {
+    if (arg == "--backend") {
+        return take_value(args, idx, arg).and_then(parse_backend).transform([&](BackendKind backend) -> void {
+            state.m_options.m_config.m_backend = backend;
+        });
+    }
     if (arg == "--units") {
         return take_value(args, idx, arg).and_then(parse_unit).transform([&](SpeedUnit unit) -> void {
             state.m_options.m_unit = unit;
@@ -490,6 +511,7 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
                        "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
                        "  --endpoint <url>    Base URL (default: {1})\n"
+                       "  --backend <name>    Backend adapter: cloudflare, librespeed, generic\n"
                        "  --units <u>         Display units: auto, mbps, mbs (default: auto)\n"
                        "  -o, --output <path> Write formatted output to a file\n"
                        "  --watch             Repeat every 60s until interrupted\n"

@@ -33,7 +33,6 @@ static constexpr std::size_t UPLOAD_BUFFER_BYTES = 64UZ * BYTES_PER_KIB;
 static constexpr double SAMPLE_INTERVAL_S = 0.10;
 static constexpr int MULTI_POLL_TIMEOUT_MS = 50;
 static constexpr std::size_t SERVER_TIMING_PREFIX_LEN = 14;
-static constexpr std::size_t CLOUDFLARE_HOST_SHARDS = 4;
 static constexpr long MAX_REDIRECTS = 3L;
 static constexpr long PING_TIMEOUT_SECONDS = 5L;
 static constexpr long TRANSFER_TIMEOUT_MARGIN_SECONDS = 10;
@@ -90,17 +89,17 @@ struct HeaderTimingState {
 
 struct DownloadStreamState {
     std::uint64_t m_bytes = 0;
+    std::size_t m_stream_index = 0;
     std::size_t m_chunk_size = 0;
-    std::string m_base_url;
     std::string m_url;
     CurlEasy m_handle;
 };
 
 struct UploadStreamState {
     std::uint64_t m_sent_total = 0;
+    std::size_t m_stream_index = 0;
     std::size_t m_chunk_remaining = 0;
     std::size_t m_chunk_size = 0;
-    std::string m_base_url;
     std::string m_url;
     CurlEasy m_handle;
 };
@@ -180,13 +179,6 @@ static auto ignore_body_callback(char* /*ptr*/, std::size_t size, std::size_t nm
     return size * nmemb;
 }
 
-[[nodiscard]] static auto stream_base_url(const SpeedTestConfig& config, std::size_t stream_idx) -> std::string {
-    if (config.m_endpoint == DEFAULT_ENDPOINT) {
-        return std::format("https://t{}.speed.cloudflare.com", stream_idx % CLOUDFLARE_HOST_SHARDS);
-    }
-    return config.m_endpoint;
-}
-
 static auto append_custom_headers(CurlSlist list, const std::vector<std::string>& headers) -> CurlSlist {
     for (const auto& header : headers) {
         if (!header.empty()) {
@@ -262,11 +254,15 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config, co
 
 [[nodiscard]] static auto fetch_metadata(const SpeedTestConfig& config, const std::stop_token& stop_token) -> Metadata {
     Metadata meta{};
-    if (const auto trace_body = fetch_small_get(config, config.m_endpoint + "/cdn-cgi/trace", stop_token)) {
-        meta = parse_trace(*trace_body);
+    if (const auto trace_url = backend_trace_url(config)) {
+        if (const auto trace_body = fetch_small_get(config, *trace_url, stop_token)) {
+            meta = parse_trace(*trace_body);
+        }
     }
-    if (const auto json_body = fetch_small_get(config, config.m_endpoint + "/meta", stop_token)) {
-        meta = merge_metadata(parse_meta_json(*json_body), meta);
+    if (const auto meta_url = backend_meta_url(config)) {
+        if (const auto json_body = fetch_small_get(config, *meta_url, stop_token)) {
+            meta = merge_metadata(parse_meta_json(*json_body), meta);
+        }
     }
     return meta;
 }
@@ -319,7 +315,7 @@ measure_latency(const SpeedTestConfig& config, Metadata& meta, const EmitFn& emi
     if (!easy) {
         return std::unexpected(AppError{.m_kind = ErrorKind::Network, .m_message = "Failed to initialize CURL handle"});
     }
-    const std::string ping_url = config.m_endpoint + "/__down?bytes=0";
+    const std::string ping_url = backend_ping_url(config);
     const CurlSlist headers = append_custom_headers({}, config.m_headers);
     apply_common_easy_opts(easy.get(), config, headers.get());
     curl_easy_setopt(easy.get(), CURLOPT_URL, ping_url.c_str());
@@ -444,7 +440,7 @@ static auto drain_completed_transfers(CURLM* multi,
     -> LoadedProbeState {
     LoadedProbeState probe{
         .m_handle = CurlEasy{config.m_run_latency ? curl_easy_init() : nullptr},
-        .m_url = config.m_endpoint + "/__down?bytes=0",
+        .m_url = backend_ping_url(config),
         .m_next_probe_s = LOADED_PROBE_INTERVAL_S,
     };
     if (probe.m_handle) {
@@ -613,9 +609,10 @@ static auto configure_download_handle(DownloadStreamState& stream,
     return run_multi_transfer<DownloadStreamState>(
         config, Phase::Download, "Download", emit, stop_token,
         [&config](DownloadStreamState& stream, std::size_t idx) -> void {
-            stream.m_base_url = stream_base_url(config, idx);
+            stream.m_stream_index = idx;
             stream.m_chunk_size = config.m_download_chunk_bytes;
-            stream.m_url = std::format("{}/__down?bytes={}", stream.m_base_url, stream.m_chunk_size);
+            stream.m_url = backend_download_url(
+                config, StreamRequest{.m_stream_index = idx, .m_chunk_bytes = stream.m_chunk_size});
         },
         [&config, &headers](DownloadStreamState& stream) -> void {
             configure_download_handle(stream, config, headers.get());
@@ -628,7 +625,8 @@ static auto configure_download_handle(DownloadStreamState& stream,
                                                            .m_min_bytes = MIN_CHUNK_BYTES,
                                                            .m_max_bytes = MAX_DOWNLOAD_CHUNK_BYTES,
                                                        });
-            stream.m_url = std::format("{}/__down?bytes={}", stream.m_base_url, stream.m_chunk_size);
+            stream.m_url = backend_download_url(
+                config, StreamRequest{.m_stream_index = stream.m_stream_index, .m_chunk_bytes = stream.m_chunk_size});
         },
         [](const DownloadStreamState& stream) noexcept -> std::uint64_t { return stream.m_bytes; },
         [](const TransferSample& sample, double progress) noexcept -> Msg {
@@ -662,9 +660,10 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
     return run_multi_transfer<UploadStreamState>(
         config, Phase::Upload, "Upload", emit, stop_token,
         [&config](UploadStreamState& stream, std::size_t idx) -> void {
-            stream.m_base_url = stream_base_url(config, idx);
+            stream.m_stream_index = idx;
             stream.m_chunk_size = config.m_upload_chunk_bytes;
-            stream.m_url = std::format("{}/__up?bytes={}", stream.m_base_url, stream.m_chunk_size);
+            stream.m_url =
+                backend_upload_url(config, StreamRequest{.m_stream_index = idx, .m_chunk_bytes = stream.m_chunk_size});
         },
         [&config, &headers](UploadStreamState& stream) -> void {
             configure_upload_handle(stream, config, headers.get());
@@ -677,7 +676,8 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
                                                            .m_min_bytes = MIN_CHUNK_BYTES,
                                                            .m_max_bytes = MAX_UPLOAD_CHUNK_BYTES,
                                                        });
-            stream.m_url = std::format("{}/__up?bytes={}", stream.m_base_url, stream.m_chunk_size);
+            stream.m_url = backend_upload_url(
+                config, StreamRequest{.m_stream_index = stream.m_stream_index, .m_chunk_bytes = stream.m_chunk_size});
         },
         [](const UploadStreamState& stream) noexcept -> std::uint64_t { return stream.m_sent_total; },
         [](const TransferSample& sample, double progress) noexcept -> Msg {

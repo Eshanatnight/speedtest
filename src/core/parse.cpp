@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace speedtest {
 
@@ -24,6 +25,7 @@ static constexpr std::size_t JSON_RESERVE_BYTES = 32UZ;
 static constexpr unsigned char ASCII_SPACE = 0x20U;
 static constexpr unsigned char ASCII_DEL = 0x7fU;
 static constexpr std::size_t DUR_TOKEN_LENGTH = 4;
+static constexpr std::size_t CLOUDFLARE_HOST_SHARDS = 4;
 
 [[nodiscard]] static auto trim(std::string_view text) noexcept -> std::string_view {
     while (!text.empty() &&
@@ -170,6 +172,63 @@ auto validate_endpoint(std::string_view raw_url) -> Result<std::string> {
         normalized.pop_back();
     }
     return normalized;
+}
+
+[[nodiscard]] static auto cloudflare_base_url(const SpeedTestConfig& config, std::size_t stream_idx) -> std::string {
+    if (config.m_endpoint == DEFAULT_ENDPOINT) {
+        return std::format("https://t{}.speed.cloudflare.com", stream_idx % CLOUDFLARE_HOST_SHARDS);
+    }
+    return config.m_endpoint;
+}
+
+auto backend_ping_url(const SpeedTestConfig& config) -> std::string {
+    switch (config.m_backend) {
+        case BackendKind::Cloudflare: return config.m_endpoint + "/__down?bytes=0";
+        case BackendKind::LibreSpeed: return config.m_endpoint + "/backend/empty.php";
+        case BackendKind::Generic: return config.m_endpoint + "/ping";
+    }
+    std::unreachable();
+}
+
+auto backend_trace_url(const SpeedTestConfig& config) -> std::optional<std::string> {
+    if (config.m_backend == BackendKind::Cloudflare) {
+        return config.m_endpoint + "/cdn-cgi/trace";
+    }
+    return std::nullopt;
+}
+
+auto backend_meta_url(const SpeedTestConfig& config) -> std::optional<std::string> {
+    switch (config.m_backend) {
+        case BackendKind::Cloudflare: return config.m_endpoint + "/meta";
+        case BackendKind::LibreSpeed: return config.m_endpoint + "/backend/getIP.php";
+        case BackendKind::Generic: return std::nullopt;
+    }
+    std::unreachable();
+}
+
+auto backend_download_url(const SpeedTestConfig& config, StreamRequest request) -> std::string {
+    switch (config.m_backend) {
+        case BackendKind::Cloudflare:
+            return std::format("{}/__down?bytes={}", cloudflare_base_url(config, request.m_stream_index),
+                               request.m_chunk_bytes);
+        case BackendKind::LibreSpeed: {
+            const std::size_t mib = std::max<std::size_t>(1, request.m_chunk_bytes / BYTES_PER_MIB);
+            return std::format("{}/backend/garbage.php?ckSize={}", config.m_endpoint, mib);
+        }
+        case BackendKind::Generic: return std::format("{}/download?bytes={}", config.m_endpoint, request.m_chunk_bytes);
+    }
+    std::unreachable();
+}
+
+auto backend_upload_url(const SpeedTestConfig& config, StreamRequest request) -> std::string {
+    switch (config.m_backend) {
+        case BackendKind::Cloudflare:
+            return std::format("{}/__up?bytes={}", cloudflare_base_url(config, request.m_stream_index),
+                               request.m_chunk_bytes);
+        case BackendKind::LibreSpeed: return config.m_endpoint + "/backend/empty.php";
+        case BackendKind::Generic: return std::format("{}/upload?bytes={}", config.m_endpoint, request.m_chunk_bytes);
+    }
+    std::unreachable();
 }
 
 auto parse_trace(std::string_view body) -> Metadata {

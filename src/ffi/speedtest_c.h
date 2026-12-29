@@ -45,6 +45,12 @@ typedef enum SpIpVersion {
     SP_IP_V6 = 2
 } SpIpVersion;
 
+typedef enum SpBackendKind {
+    SP_BACKEND_CLOUDFLARE = 0,
+    SP_BACKEND_LIBRESPEED = 1,
+    SP_BACKEND_GENERIC = 2
+} SpBackendKind;
+
 /* All string fields are borrowed for the duration of the call/callback. */
 typedef struct SpConfig {
     const char* endpoint;       /* NULL or empty uses default endpoint. */
@@ -53,10 +59,11 @@ typedef struct SpConfig {
     uint64_t phase_duration_s;  /* 0 uses default. */
     size_t connect_timeout_s;   /* 0 uses default. */
     uint8_t ip_version;         /* SpIpVersion value. */
+    uint8_t backend;            /* SpBackendKind value. */
     uint8_t skip_latency;       /* Non-zero skips latency phase. */
     uint8_t skip_download;      /* Non-zero skips download phase. */
     uint8_t skip_upload;        /* Non-zero skips upload phase. */
-    uint8_t _pad[4];
+    uint8_t _pad[3];
     const char* proxy;          /* NULL or empty disables explicit proxy. */
     const char* interface_name; /* NULL or empty uses OS routing. */
     const char* const* headers; /* Optional array of "Name: Value" strings. */
