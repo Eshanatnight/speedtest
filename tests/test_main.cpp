@@ -33,6 +33,11 @@ Metadata make_metadata(std::string ip = {},
         .m_region = std::move(region),
         .m_country = std::move(country),
         .m_colo = std::move(colo),
+        .m_server_ip = {},
+        .m_http_version = {},
+        .m_dns_ms = 0.0,
+        .m_tcp_connect_ms = 0.0,
+        .m_tls_handshake_ms = 0.0,
     };
 }
 
@@ -42,6 +47,10 @@ Metadata make_metadata(std::string ip = {},
 static_assert(compute_mbps(1'000'000, 1.0) == 8.0);
 static_assert(compute_mbps(125'000, 0.0) == 0.0);
 static_assert(phase_label(Phase::Download) == "Testing download");
+static_assert(adaptive_chunk_bytes(0.0, 2.5, ChunkBounds{8'000'000, 1'000'000, 64'000'000}) == 8'000'000);
+static_assert(adaptive_chunk_bytes(80.0, 2.5, ChunkBounds{8'000'000, 1'000'000, 64'000'000}) == 25'000'000);
+static_assert(adaptive_chunk_bytes(1000.0, 2.5, ChunkBounds{8'000'000, 1'000'000, 64'000'000}) == 64'000'000);
+static_assert(adaptive_chunk_bytes(1.0, 2.5, ChunkBounds{8'000'000, 1'000'000, 64'000'000}) == 1'000'000);
 
 TEST_CASE("parse_cli handles defaults, modes, and quick overrides", "[parse]") {
     const auto def = parse_cli(std::vector<std::string_view>{});

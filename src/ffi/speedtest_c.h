@@ -69,6 +69,11 @@ typedef struct SpMetadata {
     const char* region;
     const char* country;
     const char* colo;
+    const char* server_ip;
+    const char* http_version;
+    double dns_ms;
+    double tcp_connect_ms;
+    double tls_handshake_ms;
 } SpMetadata;
 
 typedef struct SpTransferSample {

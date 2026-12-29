@@ -84,6 +84,11 @@ struct Metadata {
     std::string m_region;
     std::string m_country;
     std::string m_colo;
+    std::string m_server_ip;
+    std::string m_http_version;
+    double m_dns_ms = 0.0;
+    double m_tcp_connect_ms = 0.0;
+    double m_tls_handshake_ms = 0.0;
 };
 
 struct TransferSample {

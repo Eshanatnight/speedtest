@@ -370,6 +370,13 @@ auto format_cli_summary(const TestResult& result, bool use_color) -> std::string
         out += std::format("  {}ISP      :{} {}\n", dim, reset, result.m_metadata.m_isp);
     }
     out += std::format("  {}Location :{} {}\n", dim, reset, format_location(result.m_metadata));
+    if (!result.m_metadata.m_http_version.empty() || !result.m_metadata.m_server_ip.empty()) {
+        out += std::format("  {}Protocol :{} {} ({} | dns {:.1f}ms | tcp {:.1f}ms | tls {:.1f}ms)\n", dim, reset,
+                           result.m_metadata.m_http_version.empty() ? "HTTP" : result.m_metadata.m_http_version,
+                           result.m_metadata.m_server_ip.empty() ? "—" : result.m_metadata.m_server_ip,
+                           result.m_metadata.m_dns_ms, result.m_metadata.m_tcp_connect_ms,
+                           result.m_metadata.m_tls_handshake_ms);
+    }
     out += std::format("  {}Streams  :{} {}\n\n", dim, reset, result.m_streams);
 
     if (result.m_latency) {
