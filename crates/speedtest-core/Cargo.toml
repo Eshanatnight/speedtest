@@ -6,11 +6,19 @@ license.workspace = true
 rust-version.workspace = true
 description = "Safe Rust bindings to the C++23 speedtest core and libcurl runner library."
 
+[features]
+default = []
+serde = ["dep:serde"]
+
 [dependencies]
 thiserror.workspace = true
+serde = { workspace = true, optional = true }
 
 [build-dependencies]
 cmake.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
