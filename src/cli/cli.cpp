@@ -28,6 +28,9 @@ static constexpr std::size_t MIN_STREAMS = 1;
 static constexpr std::size_t MAX_STREAMS = 8;
 static constexpr std::size_t MIN_DURATION_SECONDS = 1;
 static constexpr std::size_t MAX_DURATION_SECONDS = 60;
+static constexpr std::size_t MIN_REPEAT_SECONDS = 5;
+static constexpr std::size_t MAX_REPEAT_SECONDS = 86'400;
+static constexpr std::size_t DEFAULT_WATCH_INTERVAL_SECONDS = 60;
 static constexpr std::size_t QUICK_PING_COUNT = 5;
 static constexpr std::size_t QUICK_STREAM_COUNT = 2;
 static constexpr std::int64_t QUICK_DURATION_SECONDS = 4;
@@ -120,7 +123,7 @@ struct OptionFlag {
     if (state.m_saw_mode && state.m_options.m_mode != mode) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::InvalidArgument,
-            .m_message = "Options --cli, --tui, and --json are mutually exclusive",
+            .m_message = "Options --cli, --tui, --json, --csv, and --quiet are mutually exclusive",
         });
     }
     state.m_options.m_mode = mode;
@@ -147,6 +150,92 @@ struct OptionFlag {
         });
     }
     return std::string{value};
+}
+
+[[nodiscard]] static auto parse_non_negative_double(std::string_view text, OptionFlag flag) -> Result<double> {
+    double value = 0.0;
+    const auto* begin = std::to_address(text.begin());
+    const auto* end = std::to_address(text.end());
+    const auto [ptr, err_code] = std::from_chars(begin, end, value);
+    if (err_code != std::errc{} || ptr != end || !std::isfinite(value) || value < 0.0) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::InvalidArgument,
+            .m_message = std::format("Invalid value '{}' for {} (expected non-negative number)", text, flag.m_name),
+        });
+    }
+    return value;
+}
+
+[[nodiscard]] static auto parse_unit(std::string_view text) -> Result<SpeedUnit> {
+    if (text == "auto") {
+        return SpeedUnit::Auto;
+    }
+    if (text == "mbps" || text == "Mbps") {
+        return SpeedUnit::Mbps;
+    }
+    if (text == "mbs" || text == "MB/s" || text == "MBps") {
+        return SpeedUnit::MBps;
+    }
+    return std::unexpected(AppError{
+        .m_kind = ErrorKind::InvalidArgument,
+        .m_message = std::format("Invalid --units value '{}' (expected auto, mbps, or mbs)", text),
+    });
+}
+
+[[nodiscard]] static auto parse_extended_value_option(std::string_view arg,
+                                                      std::span<const std::string_view> args,
+                                                      std::size_t& idx,
+                                                      CliParseState& state) -> Result<void> {
+    if (arg == "--units") {
+        return take_value(args, idx, arg).and_then(parse_unit).transform([&](SpeedUnit unit) -> void {
+            state.m_options.m_unit = unit;
+        });
+    }
+    if (arg == "-o" || arg == "--output") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<std::string> {
+                if (val.empty() || has_ctl_chars(val)) {
+                    return std::unexpected(AppError{
+                        .m_kind = ErrorKind::InvalidArgument,
+                        .m_message = "Invalid --output path",
+                    });
+                }
+                return std::string{val};
+            })
+            .transform([&](std::string path) -> void { state.m_options.m_output_path = std::move(path); });
+    }
+    if (arg == "--repeat") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<std::size_t> {
+                return parse_bounded_size(val, "--repeat", MIN_REPEAT_SECONDS, MAX_REPEAT_SECONDS);
+            })
+            .transform([&](std::size_t secs) -> void { state.m_options.m_repeat_interval_s = secs; });
+    }
+    if (arg == "--min-download") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<double> {
+                return parse_non_negative_double(val, OptionFlag{"--min-download"});
+            })
+            .transform([&](double val) -> void { state.m_options.m_min_download_mbps = val; });
+    }
+    if (arg == "--min-upload") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<double> {
+                return parse_non_negative_double(val, OptionFlag{"--min-upload"});
+            })
+            .transform([&](double val) -> void { state.m_options.m_min_upload_mbps = val; });
+    }
+    if (arg == "--max-ping") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<double> {
+                return parse_non_negative_double(val, OptionFlag{"--max-ping"});
+            })
+            .transform([&](double val) -> void { state.m_options.m_max_ping_ms = val; });
+    }
+    return std::unexpected(AppError{
+        .m_kind = ErrorKind::InvalidArgument,
+        .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
+    });
 }
 
 [[nodiscard]] static auto parse_cli_value_option(std::string_view arg,
@@ -209,10 +298,7 @@ struct OptionFlag {
             state.m_options.m_config.m_headers.push_back(std::move(val));
         });
     }
-    return std::unexpected(AppError{
-        .m_kind = ErrorKind::InvalidArgument,
-        .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
-    });
+    return parse_extended_value_option(arg, args, idx, state);
 }
 
 [[nodiscard]] static auto
@@ -232,6 +318,18 @@ parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std:
     }
     if (arg == "--json") {
         return set_cli_mode(state, OutputMode::Json);
+    }
+    if (arg == "--csv") {
+        return set_cli_mode(state, OutputMode::Csv);
+    }
+    if (arg == "--quiet") {
+        return set_cli_mode(state, OutputMode::Quiet);
+    }
+    if (arg == "--watch") {
+        if (state.m_options.m_repeat_interval_s == 0) {
+            state.m_options.m_repeat_interval_s = DEFAULT_WATCH_INTERVAL_SECONDS;
+        }
+        return {};
     }
     if (arg == "--no-color") {
         state.m_options.m_color = ColorPolicy::Never;
@@ -315,6 +413,40 @@ auto parse_cli(std::span<const std::string_view> args) -> Result<CliOptions> {
     return state.m_options;
 }
 
+auto check_thresholds(const TestResult& result, const CliOptions& options) -> Result<void> {
+    if (options.m_min_download_mbps) {
+        if (!result.m_download || result.m_download->m_mbps < *options.m_min_download_mbps) {
+            const double actual = result.m_download ? result.m_download->m_mbps : 0.0;
+            return std::unexpected(AppError{
+                .m_kind = ErrorKind::Network,
+                .m_message = std::format("Threshold failed: download {:.2f} Mbps < minimum {:.2f} Mbps", actual,
+                                         *options.m_min_download_mbps),
+            });
+        }
+    }
+    if (options.m_min_upload_mbps) {
+        if (!result.m_upload || result.m_upload->m_mbps < *options.m_min_upload_mbps) {
+            const double actual = result.m_upload ? result.m_upload->m_mbps : 0.0;
+            return std::unexpected(AppError{
+                .m_kind = ErrorKind::Network,
+                .m_message = std::format("Threshold failed: upload {:.2f} Mbps < minimum {:.2f} Mbps", actual,
+                                         *options.m_min_upload_mbps),
+            });
+        }
+    }
+    if (options.m_max_ping_ms) {
+        if (!result.m_latency || result.m_latency->m_avg_ms > *options.m_max_ping_ms) {
+            const double actual = result.m_latency ? result.m_latency->m_avg_ms : 0.0;
+            return std::unexpected(AppError{
+                .m_kind = ErrorKind::Network,
+                .m_message =
+                    std::format("Threshold failed: ping {:.2f} ms > maximum {:.2f} ms", actual, *options.m_max_ping_ms),
+            });
+        }
+    }
+    return {};
+}
+
 auto format_help(std::string_view program_name) -> std::string {
     return std::format("Usage: {0} [options]\n"
                        "\n"
@@ -324,6 +456,8 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --cli               Run non-interactive CLI mode (default)\n"
                        "  -t, --tui           Launch interactive live TUI mode\n"
                        "  --json              Emit final result as JSON to stdout\n"
+                       "  --csv               Emit final result as CSV to stdout\n"
+                       "  --quiet             Emit a single compact summary line\n"
                        "\n"
                        "Options:\n"
                        "  --quick             Quick preset (5 pings, 2 streams, 4s per phase)\n"
@@ -331,6 +465,13 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --streams <1..8>    Parallel transfer streams (default: 4)\n"
                        "  --duration <1..60>  Seconds per download/upload phase (default: 8)\n"
                        "  --endpoint <url>    Base URL (default: {1})\n"
+                       "  --units <u>         Display units: auto, mbps, mbs (default: auto)\n"
+                       "  -o, --output <path> Write formatted output to a file\n"
+                       "  --watch             Repeat every 60s until interrupted\n"
+                       "  --repeat <5..86400> Repeat every N seconds until interrupted\n"
+                       "  --min-download <m>  Exit 2 if download Mbps is below threshold\n"
+                       "  --min-upload <m>    Exit 2 if upload Mbps is below threshold\n"
+                       "  --max-ping <ms>     Exit 2 if average ping ms exceeds threshold\n"
                        "  -4, --ipv4          Force IPv4\n"
                        "  -6, --ipv6          Force IPv6\n"
                        "  --latency-only      Run only latency probes\n"
@@ -352,7 +493,25 @@ auto format_help(std::string_view program_name) -> std::string {
                        program_name.empty() ? "sp" : program_name, DEFAULT_ENDPOINT);
 }
 
-auto format_cli_summary(const TestResult& result, bool use_color) -> std::string {
+auto format_quiet_summary(const TestResult& result, SpeedUnit unit) -> std::string {
+    const std::string ping =
+        result.m_latency
+            .transform([](const LatencyStats& lat) -> std::string { return std::format("{:.1f}ms", lat.m_avg_ms); })
+            .value_or("N/A");
+    const std::string down = result.m_download
+                                 .transform([unit](const TransferStats& xfer) -> std::string {
+                                     return format_speed_with_unit(xfer.m_mbps, unit);
+                                 })
+                                 .value_or("N/A");
+    const std::string upl = result.m_upload
+                                .transform([unit](const TransferStats& xfer) -> std::string {
+                                    return format_speed_with_unit(xfer.m_mbps, unit);
+                                })
+                                .value_or("N/A");
+    return std::format("ping={} down={} up={}\n", ping, down, upl);
+}
+
+auto format_cli_summary(const TestResult& result, bool use_color, SpeedUnit unit) -> std::string {
     const std::string_view reset = use_color ? "\x1b[0m" : "";
     const std::string_view bold = use_color ? "\x1b[1m" : "";
     const std::string_view dim = use_color ? "\x1b[2m" : "";
@@ -392,8 +551,9 @@ auto format_cli_summary(const TestResult& result, bool use_color) -> std::string
     if (result.m_download) {
         const auto& down = *result.m_download;
         out += std::format("  {}Download :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, green,
-                           format_speed(down.m_mbps), reset, dim, format_speed(down.m_peak_mbps),
-                           format_bytes(down.m_bytes), down.m_elapsed_s, reset);
+                           format_speed_with_unit(down.m_mbps, unit), reset, dim,
+                           format_speed_with_unit(down.m_peak_mbps, unit), format_bytes(down.m_bytes), down.m_elapsed_s,
+                           reset);
     } else {
         out += std::format("  {}Download :{} N/A\n", dim, reset);
     }
@@ -401,8 +561,9 @@ auto format_cli_summary(const TestResult& result, bool use_color) -> std::string
     if (result.m_upload) {
         const auto& upl = *result.m_upload;
         out += std::format("  {}Upload   :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, magenta,
-                           format_speed(upl.m_mbps), reset, dim, format_speed(upl.m_peak_mbps),
-                           format_bytes(upl.m_bytes), upl.m_elapsed_s, reset);
+                           format_speed_with_unit(upl.m_mbps, unit), reset, dim,
+                           format_speed_with_unit(upl.m_peak_mbps, unit), format_bytes(upl.m_bytes), upl.m_elapsed_s,
+                           reset);
     } else {
         out += std::format("  {}Upload   :{} N/A\n", dim, reset);
     }

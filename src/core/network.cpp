@@ -742,6 +742,7 @@ auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std:
         .m_upload = upload,
         .m_endpoint = config.m_endpoint,
         .m_streams = config.m_stream_count,
+        .m_timestamp_utc = format_utc_now(),
     };
     emit(TestFinishedMsg{.m_result = result});
     return result;

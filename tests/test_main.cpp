@@ -223,14 +223,45 @@ TEST_CASE("formatting and JSON serialization handle units and escaping", "[metri
     };
 
     const auto json = format_json_result(res);
+    CHECK(json.contains("\"schema_version\": 2"));
+    CHECK(json.contains("\"quality\": {\"grade\":\"A+\""));
     CHECK(json.contains("\"mbps\":250.50"));
     CHECK(json.contains("\"mbps\":95.25"));
     CHECK(json.contains("\"colo\": \"BOM\""));
 
-    const auto summary = format_cli_summary(res, false);
+    CHECK(format_speed_with_unit(80.0, SpeedUnit::Mbps) == "80.00 Mbps");
+    CHECK(format_speed_with_unit(80.0, SpeedUnit::MBps) == "10.00 MB/s");
+    CHECK(csv_escape("a,b\"c") == "\"a,b\"\"c\"");
+    const auto csv = format_csv_row(res);
+    CHECK(csv.contains(",250.50,280.00,95.25,110.00,A+,"));
+
+    const auto quiet = format_quiet_summary(res, SpeedUnit::MBps);
+    CHECK(quiet.contains("down=31.31 MB/s"));
+
+    const auto summary = format_cli_summary(res, false, SpeedUnit::Auto);
     CHECK(summary.contains("250.50 Mbps"));
     CHECK(summary.contains("95.25 Mbps"));
     CHECK_FALSE(summary.contains("\x1b["));
+
+    const auto sla_args = parse_cli(std::vector<std::string_view>{
+        "--csv",
+        "--units",
+        "mbs",
+        "--repeat",
+        "30",
+        "--output",
+        "out.csv",
+        "--min-download",
+        "300",
+        "--max-ping",
+        "5",
+    });
+    REQUIRE(sla_args.has_value());
+    CHECK(sla_args->m_mode == OutputMode::Csv);
+    CHECK(sla_args->m_unit == SpeedUnit::MBps);
+    CHECK(sla_args->m_repeat_interval_s == 30);
+    CHECK(sla_args->m_output_path == "out.csv");
+    CHECK_FALSE(check_thresholds(res, *sla_args).has_value());
 }
 
 TEST_CASE("Elm update transitions model deterministically", "[state]") {
