@@ -64,6 +64,14 @@ jobs:
             libc++-23-dev \
             libc++abi-23-dev \
             libssl-dev \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libwayland-dev \
             ninja-build \
             pkg-config
           echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
@@ -109,12 +117,22 @@ jobs:
         if: runner.os == 'Windows'
         run: ctest --test-dir build/release --output-on-failure
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build GUI (POSIX)
+        if: runner.os != 'Windows'
+        run: cargo build --release -p speedtest-gui
+
+      - name: Build GUI (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release -p speedtest-gui
+
       - name: Package (POSIX)
         if: runner.os != 'Windows'
         run: |
           NAME="speedtest-${{ needs.prepare.outputs.tag }}-${{ matrix.label }}"
           mkdir -p "dist/${NAME}"
-          cp build/release/sp README.md "dist/${NAME}/"
+          cp build/release/sp target/release/sp-gui README.md "dist/${NAME}/"
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
 
       - name: Package (Windows)
@@ -123,7 +141,7 @@ jobs:
         run: |
           $name = "speedtest-${{ needs.prepare.outputs.tag }}-${{ matrix.label }}"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item build/release/sp.exe, README.md -Destination "dist/$name/"
+          Copy-Item build/release/sp.exe, target/release/sp-gui.exe, README.md -Destination "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
 
       - name: Upload artifact

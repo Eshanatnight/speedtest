@@ -14,6 +14,7 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -53,28 +54,31 @@ private:
     std::atomic<bool>& m_flag;
 };
 
+} // namespace
+
 // Keep a single process-wide libcurl global initialization alive.
-auto ensure_curl_initialized() -> void {
+static auto ensure_curl_initialized() -> void {
     static const speedtest::CurlGlobalGuard s_guard{};
     (void)s_guard;
 }
 
-auto copy_cstr(std::string_view src, char* out_buf, std::size_t out_cap) noexcept -> std::size_t {
+static auto copy_cstr(std::string_view src, char* out_buf, std::size_t out_cap) noexcept -> std::size_t {
     if (out_buf != nullptr && out_cap > 0) {
         const std::size_t to_copy = std::min(src.size(), out_cap - 1);
+        const std::span<char> dest{out_buf, out_cap};
         if (to_copy > 0) {
-            std::memcpy(out_buf, src.data(), to_copy);
+            std::memcpy(dest.data(), src.data(), to_copy);
         }
-        out_buf[to_copy] = '\0';
+        dest.subspan(to_copy, 1).front() = '\0';
     }
     return src.size();
 }
 
-auto safe_sv(const char* ptr) noexcept -> std::string_view {
+static auto safe_sv(const char* ptr) noexcept -> std::string_view {
     return ptr != nullptr ? std::string_view{ptr} : std::string_view{};
 }
 
-auto to_cpp_config(const SpConfig* cfg) -> speedtest::SpeedTestConfig {
+static auto to_cpp_config(const SpConfig* cfg) -> speedtest::SpeedTestConfig {
     speedtest::SpeedTestConfig out{};
     if (cfg == nullptr) {
         return out;
@@ -97,7 +101,7 @@ auto to_cpp_config(const SpConfig* cfg) -> speedtest::SpeedTestConfig {
     return out;
 }
 
-auto to_cpp_metadata(const SpMetadata& meta) -> speedtest::Metadata {
+static auto to_cpp_metadata(const SpMetadata& meta) -> speedtest::Metadata {
     return speedtest::Metadata{
         .m_ip = std::string{safe_sv(meta.ip)},
         .m_isp = std::string{safe_sv(meta.isp)},
@@ -108,7 +112,7 @@ auto to_cpp_metadata(const SpMetadata& meta) -> speedtest::Metadata {
     };
 }
 
-auto to_c_metadata(const speedtest::Metadata& meta) noexcept -> SpMetadata {
+static auto to_c_metadata(const speedtest::Metadata& meta) noexcept -> SpMetadata {
     return SpMetadata{
         .ip = meta.m_ip.c_str(),
         .isp = meta.m_isp.c_str(),
@@ -119,7 +123,7 @@ auto to_c_metadata(const speedtest::Metadata& meta) noexcept -> SpMetadata {
     };
 }
 
-auto to_c_sample(const speedtest::TransferSample& sample) noexcept -> SpTransferSample {
+static auto to_c_sample(const speedtest::TransferSample& sample) noexcept -> SpTransferSample {
     return SpTransferSample{
         .elapsed_s = sample.m_elapsed_s,
         .bytes = sample.m_bytes,
@@ -127,7 +131,7 @@ auto to_c_sample(const speedtest::TransferSample& sample) noexcept -> SpTransfer
     };
 }
 
-auto to_cpp_sample(const SpTransferSample& sample) noexcept -> speedtest::TransferSample {
+static auto to_cpp_sample(const SpTransferSample& sample) noexcept -> speedtest::TransferSample {
     return speedtest::TransferSample{
         .m_elapsed_s = sample.elapsed_s,
         .m_bytes = sample.bytes,
@@ -135,7 +139,7 @@ auto to_cpp_sample(const SpTransferSample& sample) noexcept -> speedtest::Transf
     };
 }
 
-auto to_c_latency(const speedtest::LatencyStats& lat) noexcept -> SpLatencyStats {
+static auto to_c_latency(const speedtest::LatencyStats& lat) noexcept -> SpLatencyStats {
     return SpLatencyStats{
         .min_ms = lat.m_min_ms,
         .avg_ms = lat.m_avg_ms,
@@ -149,7 +153,7 @@ auto to_c_latency(const speedtest::LatencyStats& lat) noexcept -> SpLatencyStats
     };
 }
 
-auto to_cpp_latency(const SpLatencyStats& lat) noexcept -> speedtest::LatencyStats {
+static auto to_cpp_latency(const SpLatencyStats& lat) noexcept -> speedtest::LatencyStats {
     return speedtest::LatencyStats{
         .m_min_ms = lat.min_ms,
         .m_avg_ms = lat.avg_ms,
@@ -163,7 +167,7 @@ auto to_cpp_latency(const SpLatencyStats& lat) noexcept -> speedtest::LatencySta
     };
 }
 
-auto to_c_transfer(const speedtest::TransferStats& xfer) noexcept -> SpTransferStats {
+static auto to_c_transfer(const speedtest::TransferStats& xfer) noexcept -> SpTransferStats {
     return SpTransferStats{
         .mbps = xfer.m_mbps,
         .peak_mbps = xfer.m_peak_mbps,
@@ -172,7 +176,7 @@ auto to_c_transfer(const speedtest::TransferStats& xfer) noexcept -> SpTransferS
     };
 }
 
-auto to_cpp_transfer(const SpTransferStats& xfer) noexcept -> speedtest::TransferStats {
+static auto to_cpp_transfer(const SpTransferStats& xfer) noexcept -> speedtest::TransferStats {
     return speedtest::TransferStats{
         .m_mbps = xfer.mbps,
         .m_peak_mbps = xfer.peak_mbps,
@@ -181,7 +185,7 @@ auto to_cpp_transfer(const SpTransferStats& xfer) noexcept -> speedtest::Transfe
     };
 }
 
-auto to_cpp_phase(std::uint8_t raw) noexcept -> speedtest::Phase {
+static auto to_cpp_phase(std::uint8_t raw) noexcept -> speedtest::Phase {
     switch (raw) {
         case SP_PHASE_METADATA: return speedtest::Phase::Metadata;
         case SP_PHASE_PING: return speedtest::Phase::Ping;
@@ -195,7 +199,7 @@ auto to_cpp_phase(std::uint8_t raw) noexcept -> speedtest::Phase {
     }
 }
 
-auto to_cpp_error_kind(std::uint8_t raw) noexcept -> speedtest::ErrorKind {
+static auto to_cpp_error_kind(std::uint8_t raw) noexcept -> speedtest::ErrorKind {
     switch (raw) {
         case SP_ERROR_INVALID_ARGUMENT: return speedtest::ErrorKind::InvalidArgument;
         case SP_ERROR_NETWORK: return speedtest::ErrorKind::Network;
@@ -206,7 +210,7 @@ auto to_cpp_error_kind(std::uint8_t raw) noexcept -> speedtest::ErrorKind {
     }
 }
 
-auto sync_model_samples(SpModel& model) -> void {
+static auto sync_model_samples(SpModel& model) -> void {
     model.m_dl_samples.clear();
     model.m_dl_samples.reserve(model.m_inner.m_download_samples.size());
     for (const auto& sample : model.m_inner.m_download_samples) {
@@ -219,59 +223,63 @@ auto sync_model_samples(SpModel& model) -> void {
     }
 }
 
-auto emit_c_msg(const speedtest::Msg& msg, SpEventCallback cb, void* userdata) noexcept -> void {
-    if (cb == nullptr) {
+static auto emit_c_msg(const speedtest::Msg& msg, SpEventCallback callback, void* userdata) noexcept -> void {
+    if (callback == nullptr || msg.valueless_by_exception()) {
         return;
     }
-    SpEvent ev{};
+    SpEvent event{};
     bool should_emit = true;
-    std::visit(speedtest::Overloaded{
-                   [&](const speedtest::PhaseChangedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_PHASE_CHANGED;
-                       ev.phase = static_cast<std::uint8_t>(payload.m_phase);
+    try {
+        std::visit(speedtest::Overloaded{
+                       [&](const speedtest::PhaseChangedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_PHASE_CHANGED;
+                           event.phase = static_cast<std::uint8_t>(payload.m_phase);
+                       },
+                       [&](const speedtest::MetadataReceivedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_METADATA_RECEIVED;
+                           event.metadata = to_c_metadata(payload.m_metadata);
+                       },
+                       [&](const speedtest::PingSampledMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_PING_SAMPLED;
+                           event.has_rtt = payload.m_rtt_ms.has_value() ? 1U : 0U;
+                           event.rtt_ms = payload.m_rtt_ms.value_or(0.0);
+                           event.ping_seq = payload.m_sequence;
+                           event.ping_total = payload.m_total;
+                       },
+                       [&](const speedtest::DownloadProgressedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_DOWNLOAD_PROGRESSED;
+                           event.sample = to_c_sample(payload.m_sample);
+                           event.progress = payload.m_progress;
+                       },
+                       [&](const speedtest::UploadProgressedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_UPLOAD_PROGRESSED;
+                           event.sample = to_c_sample(payload.m_sample);
+                           event.progress = payload.m_progress;
+                       },
+                       [&](const speedtest::TestFinishedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_FINISHED;
+                           event.phase = SP_PHASE_COMPLETE;
+                           event.metadata = to_c_metadata(payload.m_result.m_metadata);
+                       },
+                       [&](const speedtest::TestFailedMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_FAILED;
+                           event.phase = SP_PHASE_FAILED;
+                           event.error_kind = static_cast<std::uint8_t>(payload.m_error.m_kind);
+                           event.error_message = payload.m_error.m_message.c_str();
+                       },
+                       [&](const speedtest::TestCancelledMsg&) noexcept -> void {
+                           event.kind = SP_EVENT_CANCELLED;
+                           event.phase = SP_PHASE_CANCELLED;
+                       },
+                       [&](const auto&) noexcept -> void { should_emit = false; },
                    },
-                   [&](const speedtest::MetadataReceivedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_METADATA_RECEIVED;
-                       ev.metadata = to_c_metadata(payload.m_metadata);
-                   },
-                   [&](const speedtest::PingSampledMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_PING_SAMPLED;
-                       ev.has_rtt = payload.m_rtt_ms.has_value() ? 1U : 0U;
-                       ev.rtt_ms = payload.m_rtt_ms.value_or(0.0);
-                       ev.ping_seq = payload.m_sequence;
-                       ev.ping_total = payload.m_total;
-                   },
-                   [&](const speedtest::DownloadProgressedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_DOWNLOAD_PROGRESSED;
-                       ev.sample = to_c_sample(payload.m_sample);
-                       ev.progress = payload.m_progress;
-                   },
-                   [&](const speedtest::UploadProgressedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_UPLOAD_PROGRESSED;
-                       ev.sample = to_c_sample(payload.m_sample);
-                       ev.progress = payload.m_progress;
-                   },
-                   [&](const speedtest::TestFinishedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_FINISHED;
-                       ev.phase = SP_PHASE_COMPLETE;
-                       ev.metadata = to_c_metadata(payload.m_result.m_metadata);
-                   },
-                   [&](const speedtest::TestFailedMsg& payload) noexcept -> void {
-                       ev.kind = SP_EVENT_FAILED;
-                       ev.phase = SP_PHASE_FAILED;
-                       ev.error_kind = static_cast<std::uint8_t>(payload.m_error.m_kind);
-                       ev.error_message = payload.m_error.m_message.c_str();
-                   },
-                   [&](const speedtest::TestCancelledMsg&) noexcept -> void {
-                       ev.kind = SP_EVENT_CANCELLED;
-                       ev.phase = SP_PHASE_CANCELLED;
-                   },
-                   [&](const auto&) noexcept -> void { should_emit = false; },
-               },
-               msg);
+                   msg);
+    } catch (...) {
+        return;
+    }
 
     if (should_emit) {
-        cb(&ev, userdata);
+        callback(&event, userdata);
     }
 }
 
@@ -287,8 +295,6 @@ static_assert(std::is_standard_layout_v<SpEvent>);
 static_assert(std::is_trivially_copyable_v<SpEvent>);
 static_assert(std::is_standard_layout_v<SpSnapshot>);
 static_assert(std::is_trivially_copyable_v<SpSnapshot>);
-
-} // namespace
 
 extern "C" {
 
@@ -379,7 +385,7 @@ auto sp_speed_gauge_ratio(double mbps, double ceiling_mbps) -> double {
 }
 
 auto sp_compute_quality_rating(const SpLatencyStats* latency,
-                               const SpTransferStats* download,
+                               const SpTransferStats* download, // NOLINT(bugprone-easily-swappable-parameters)
                                const SpTransferStats* upload,
                                SpQualityRating* out_rating) -> int {
     if (out_rating == nullptr) {
@@ -394,16 +400,19 @@ auto sp_compute_quality_rating(const SpLatencyStats* latency,
         return 0;
     }
     *out_rating = SpQualityRating{
-        .grade = rating->m_grade.data(),
-        .label = rating->m_label.data(),
+        .grade = rating->m_grade.data(), // NOLINT(bugprone-suspicious-stringview-data-usage)
+        .label = rating->m_label.data(), // NOLINT(bugprone-suspicious-stringview-data-usage)
         .valid = 1,
     };
     return 1;
 }
 
-auto sp_compute_histogram(
-    const double* values, std::size_t count, std::size_t bins, double min_val, double max_val, std::size_t* out_counts)
-    -> void {
+auto sp_compute_histogram(const double* values,
+                          std::size_t count, // NOLINT(bugprone-easily-swappable-parameters)
+                          std::size_t bins,
+                          double min_val,
+                          double max_val,
+                          std::size_t* out_counts) -> void {
     if (out_counts == nullptr || bins == 0) {
         return;
     }
@@ -430,8 +439,8 @@ auto sp_model_create(const SpConfig* cfg) -> SpModel* {
     }
 }
 
-auto sp_model_destroy(SpModel* model) -> void {
-    delete model;
+auto sp_model_destroy(SpModel* model) -> void { // NOLINT(misc-const-correctness)
+    delete model;                               // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 auto sp_model_reset(SpModel* model, const SpConfig* cfg) -> void {
@@ -576,14 +585,14 @@ auto sp_model_format_json(const SpModel* model, char* out_buf, std::size_t out_c
 auto sp_runner_create(void) -> SpRunner* {
     try {
         ensure_curl_initialized();
-        return new (std::nothrow) SpRunner{};
+        return new (std::nothrow) SpRunner{}; // NOLINT(cppcoreguidelines-owning-memory)
     } catch (...) {
         return nullptr;
     }
 }
 
-auto sp_runner_destroy(SpRunner* runner) -> void {
-    delete runner;
+auto sp_runner_destroy(SpRunner* runner) -> void { // NOLINT(misc-const-correctness)
+    delete runner;                                 // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 auto sp_runner_cancel(SpRunner* runner) -> void {
@@ -597,18 +606,21 @@ auto sp_runner_cancel(SpRunner* runner) -> void {
     }
 }
 
-auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, void* userdata) -> int {
+auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback callback, void* userdata) -> int {
     if (runner == nullptr) {
         return SP_RUN_ERROR;
     }
     bool expected = false;
     if (!runner->m_running.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        emit_c_msg(speedtest::TestFailedMsg{.m_error =
-                                                speedtest::AppError{
-                                                    .m_kind = speedtest::ErrorKind::InvalidArgument,
-                                                    .m_message = "speedtest runner is already executing",
-                                                }},
-                   cb, userdata);
+        emit_c_msg(
+            speedtest::TestFailedMsg{
+                .m_error =
+                    speedtest::AppError{
+                        .m_kind = speedtest::ErrorKind::InvalidArgument,
+                        .m_message = "speedtest runner is already executing",
+                    },
+            },
+            callback, userdata);
         return SP_RUN_BUSY;
     }
     const RunFlagGuard run_guard{runner->m_running};
@@ -616,7 +628,7 @@ auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, vo
     try {
         ensure_curl_initialized();
         const auto config = to_cpp_config(cfg);
-        std::stop_source stop_source{};
+        const std::stop_source stop_source{};
         {
             const std::scoped_lock lock{runner->m_mutex};
             runner->m_cancel_requested.store(false, std::memory_order_release);
@@ -624,7 +636,9 @@ auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, vo
         }
 
         const auto stop_token = stop_source.get_token();
-        const auto emit = [cb, userdata](const speedtest::Msg& msg) -> void { emit_c_msg(msg, cb, userdata); };
+        const auto emit = [callback, userdata](const speedtest::Msg& msg) -> void {
+            emit_c_msg(msg, callback, userdata);
+        };
         const auto res = speedtest::run_speedtest(config, emit, stop_token);
 
         {
@@ -635,10 +649,10 @@ auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, vo
         if (!res) {
             if (res.error().m_kind == speedtest::ErrorKind::Cancelled || stop_token.stop_requested() ||
                 runner->m_cancel_requested.load(std::memory_order_acquire)) {
-                emit_c_msg(speedtest::TestCancelledMsg{}, cb, userdata);
+                emit_c_msg(speedtest::TestCancelledMsg{}, callback, userdata);
                 return SP_RUN_CANCELLED;
             }
-            emit_c_msg(speedtest::TestFailedMsg{.m_error = res.error()}, cb, userdata);
+            emit_c_msg(speedtest::TestFailedMsg{.m_error = res.error()}, callback, userdata);
             return SP_RUN_ERROR;
         }
         return SP_RUN_COMPLETED;
@@ -647,24 +661,30 @@ auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, vo
             const std::scoped_lock lock{runner->m_mutex};
             runner->m_stop_source.reset();
         }
-        emit_c_msg(speedtest::TestFailedMsg{.m_error =
-                                                speedtest::AppError{
-                                                    .m_kind = speedtest::ErrorKind::Internal,
-                                                    .m_message = exc.what(),
-                                                }},
-                   cb, userdata);
+        emit_c_msg(
+            speedtest::TestFailedMsg{
+                .m_error =
+                    speedtest::AppError{
+                        .m_kind = speedtest::ErrorKind::Internal,
+                        .m_message = exc.what(),
+                    },
+            },
+            callback, userdata);
         return SP_RUN_ERROR;
     } catch (...) {
         {
             const std::scoped_lock lock{runner->m_mutex};
             runner->m_stop_source.reset();
         }
-        emit_c_msg(speedtest::TestFailedMsg{.m_error =
-                                                speedtest::AppError{
-                                                    .m_kind = speedtest::ErrorKind::Internal,
-                                                    .m_message = "unknown error in speedtest runner",
-                                                }},
-                   cb, userdata);
+        emit_c_msg(
+            speedtest::TestFailedMsg{
+                .m_error =
+                    speedtest::AppError{
+                        .m_kind = speedtest::ErrorKind::Internal,
+                        .m_message = "unknown error in speedtest runner",
+                    },
+            },
+            callback, userdata);
         return SP_RUN_ERROR;
     }
 }

@@ -208,7 +208,7 @@ typedef enum SpRunStatus {
 } SpRunStatus;
 
 /* Return value matches SpRunStatus. Concurrent calls on the same runner return SP_RUN_BUSY. */
-int sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, void* userdata);
+int sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback callback, void* userdata);
 
 #ifdef __cplusplus
 }
