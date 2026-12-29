@@ -81,12 +81,17 @@ adaptive_chunk_bytes(double per_stream_mbps, double target_seconds, ChunkBounds 
     -> std::optional<BufferbloatRating>;
 
 [[nodiscard]] auto format_speed(double mbps) -> std::string;
+[[nodiscard]] auto format_speed_with_unit(double mbps, SpeedUnit unit) -> std::string;
 [[nodiscard]] auto format_axis_speed(double mbps) -> std::string;
 [[nodiscard]] auto format_axis_ms(double millis) -> std::string;
 [[nodiscard]] auto format_bytes(std::uint64_t bytes) -> std::string;
 [[nodiscard]] auto format_location(const Metadata& meta) -> std::string;
+[[nodiscard]] auto format_utc_now() -> std::string;
 [[nodiscard]] auto json_escape(std::string_view input) -> std::string;
+[[nodiscard]] auto csv_escape(std::string_view input) -> std::string;
 [[nodiscard]] auto format_json_result(const TestResult& result) -> std::string;
+[[nodiscard]] auto format_csv_header() -> std::string_view;
+[[nodiscard]] auto format_csv_row(const TestResult& result) -> std::string;
 
 } // namespace speedtest
 

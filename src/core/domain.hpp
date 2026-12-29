@@ -116,6 +116,12 @@ struct TransferStats {
     double m_elapsed_s = 0.0;
 };
 
+enum class SpeedUnit : std::uint8_t {
+    Auto,
+    Mbps,
+    MBps,
+};
+
 struct TestResult {
     Metadata m_metadata{};
     std::optional<LatencyStats> m_latency{};
@@ -125,6 +131,7 @@ struct TestResult {
     std::optional<TransferStats> m_upload{};
     std::string m_endpoint;
     std::size_t m_streams = 0;
+    std::string m_timestamp_utc{};
 };
 
 enum class Phase : std::uint8_t {

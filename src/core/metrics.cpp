@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace speedtest {
@@ -161,6 +163,23 @@ auto format_speed(double mbps) -> std::string {
         return std::format("{:.0f} Kbps", mbps * UNITS_PER_KILO);
     }
     return std::format("{:.2f} Mbps", mbps);
+}
+
+auto format_speed_with_unit(double mbps, SpeedUnit unit) -> std::string {
+    switch (unit) {
+        case SpeedUnit::Auto: return format_speed(mbps);
+        case SpeedUnit::Mbps:
+            if (!std::isfinite(mbps) || mbps < 0.0) {
+                return "0.00 Mbps";
+            }
+            return std::format("{:.2f} Mbps", mbps);
+        case SpeedUnit::MBps:
+            if (!std::isfinite(mbps) || mbps < 0.0) {
+                return "0.00 MB/s";
+            }
+            return std::format("{:.2f} MB/s", mbps / BITS_PER_BYTE);
+    }
+    std::unreachable();
 }
 
 static constexpr double DECIMAL_BASE = 10.0;
@@ -507,6 +526,59 @@ auto format_location(const Metadata& meta) -> std::string {
     return out.empty() ? "Unknown" : out;
 }
 
+auto format_utc_now() -> std::string {
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    return std::format("{:%Y-%m-%dT%H:%M:%SZ}", now);
+}
+
+auto csv_escape(std::string_view input) -> std::string {
+    const bool needs_quote = input.contains(',') || input.contains('"') || input.contains('\n') || input.contains('\r');
+    if (!needs_quote) {
+        return std::string{input};
+    }
+    std::string out;
+    out.reserve(input.size() + 2);
+    out.push_back('"');
+    for (const char chr : input) {
+        if (chr == '"') {
+            out += "\"\"";
+        } else {
+            out.push_back(chr);
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+auto format_csv_header() -> std::string_view {
+    return "timestamp,endpoint,streams,ip,isp,city,country,colo,http_version,"
+           "ping_avg_ms,ping_jitter_ms,packet_loss_pct,download_mbps,download_peak_mbps,"
+           "upload_mbps,upload_peak_mbps,quality_grade,bufferbloat_grade\n";
+}
+
+auto format_csv_row(const TestResult& result) -> std::string {
+    const auto quality = compute_quality_rating(result.m_latency, result.m_download, result.m_upload);
+    const auto bloat =
+        compute_bufferbloat_rating(result.m_latency, result.m_download_loaded_latency, result.m_upload_loaded_latency);
+    const auto fmt_opt = [](std::optional<double> val) -> std::string {
+        return val ? std::format("{:.2f}", *val) : "";
+    };
+    return std::format(
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", csv_escape(result.m_timestamp_utc),
+        csv_escape(result.m_endpoint), result.m_streams, csv_escape(result.m_metadata.m_ip),
+        csv_escape(result.m_metadata.m_isp), csv_escape(result.m_metadata.m_city),
+        csv_escape(result.m_metadata.m_country), csv_escape(result.m_metadata.m_colo),
+        csv_escape(result.m_metadata.m_http_version),
+        fmt_opt(result.m_latency.transform([](const LatencyStats& lat) -> double { return lat.m_avg_ms; })),
+        fmt_opt(result.m_latency.transform([](const LatencyStats& lat) -> double { return lat.m_jitter_ms; })),
+        fmt_opt(result.m_latency.transform([](const LatencyStats& lat) -> double { return lat.m_packet_loss_pct; })),
+        fmt_opt(result.m_download.transform([](const TransferStats& xfer) -> double { return xfer.m_mbps; })),
+        fmt_opt(result.m_download.transform([](const TransferStats& xfer) -> double { return xfer.m_peak_mbps; })),
+        fmt_opt(result.m_upload.transform([](const TransferStats& xfer) -> double { return xfer.m_mbps; })),
+        fmt_opt(result.m_upload.transform([](const TransferStats& xfer) -> double { return xfer.m_peak_mbps; })),
+        quality ? quality->m_grade : "", bloat ? bloat->m_grade : "");
+}
+
 auto json_escape(std::string_view input) -> std::string {
     std::string out;
     out.reserve(input.size() + JSON_ESCAPE_SLACK);
@@ -564,8 +636,17 @@ auto format_json_result(const TestResult& result) -> std::string {
             .value_or("null");
     };
 
+    const auto quality_json = compute_quality_rating(result.m_latency, result.m_download, result.m_upload)
+                                  .transform([](const QualityRating& rating) -> std::string {
+                                      return std::format(R"({{"grade":"{}","label":"{}"}})",
+                                                         json_escape(rating.m_grade), json_escape(rating.m_label));
+                                  })
+                                  .value_or("null");
+
     return std::format("{{\n"
+                       "  \"schema_version\": 2,\n"
                        "  \"version\": \"{}\",\n"
+                       "  \"timestamp\": \"{}\",\n"
                        "  \"endpoint\": \"{}\",\n"
                        "  \"streams\": {},\n"
                        "  \"metadata\": {{\n"
@@ -581,6 +662,7 @@ auto format_json_result(const TestResult& result) -> std::string {
                        "    \"tcp_connect_ms\": {:.2f},\n"
                        "    \"tls_handshake_ms\": {:.2f}\n"
                        "  }},\n"
+                       "  \"quality\": {},\n"
                        "  \"latency\": {},\n"
                        "  \"download_loaded_latency\": {},\n"
                        "  \"upload_loaded_latency\": {},\n"
@@ -588,14 +670,14 @@ auto format_json_result(const TestResult& result) -> std::string {
                        "  \"download\": {},\n"
                        "  \"upload\": {}\n"
                        "}}\n",
-                       json_escape(VERSION), json_escape(result.m_endpoint), result.m_streams,
-                       json_escape(result.m_metadata.m_ip), json_escape(result.m_metadata.m_isp),
+                       json_escape(VERSION), json_escape(result.m_timestamp_utc), json_escape(result.m_endpoint),
+                       result.m_streams, json_escape(result.m_metadata.m_ip), json_escape(result.m_metadata.m_isp),
                        json_escape(result.m_metadata.m_city), json_escape(result.m_metadata.m_region),
                        json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo),
                        json_escape(result.m_metadata.m_server_ip), json_escape(result.m_metadata.m_http_version),
                        result.m_metadata.m_dns_ms, result.m_metadata.m_tcp_connect_ms,
-                       result.m_metadata.m_tls_handshake_ms, latency_json, dl_loaded_json, ul_loaded_json, bloat_json,
-                       transfer_json(result.m_download), transfer_json(result.m_upload));
+                       result.m_metadata.m_tls_handshake_ms, quality_json, latency_json, dl_loaded_json, ul_loaded_json,
+                       bloat_json, transfer_json(result.m_download), transfer_json(result.m_upload));
 }
 
 } // namespace speedtest

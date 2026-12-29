@@ -27,14 +27,18 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <expected>
+#include <fstream>
 #include <functional>
+#include <ios>
 #include <memory>
 #include <mutex>
 #include <print>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -44,6 +48,7 @@ namespace speedtest {
 static constexpr auto TICK_INTERVAL = std::chrono::milliseconds{100};
 static constexpr auto SIGNAL_POLL_INTERVAL = std::chrono::milliseconds{50};
 static constexpr int EXIT_CANCELLED = 130;
+static constexpr int EXIT_THRESHOLD_FAILED = 2;
 
 static_assert(std::atomic<std::sig_atomic_t>::is_always_lock_free);
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -186,48 +191,120 @@ static auto write_stderr(std::string_view data) noexcept -> void {
     return phase == Phase::Metadata || phase == Phase::Ping || phase == Phase::Download || phase == Phase::Upload;
 }
 
+[[nodiscard]] static auto
+format_non_tui_output(const TestResult& result, const CliOptions& options, bool use_color, bool include_csv_header)
+    -> std::string {
+    switch (options.m_mode) {
+        case OutputMode::Json: return format_json_result(result);
+        case OutputMode::Csv:
+            return include_csv_header ? std::string{format_csv_header()} + format_csv_row(result)
+                                      : format_csv_row(result);
+        case OutputMode::Quiet: return format_quiet_summary(result, options.m_unit);
+        case OutputMode::Cli:
+        case OutputMode::Tui:
+        case OutputMode::Help:
+        case OutputMode::Version: return format_cli_summary(result, use_color, options.m_unit);
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] static auto emit_output(std::string_view payload, const CliOptions& options, bool append_file)
+    -> Result<void> {
+    if (options.m_output_path.empty()) {
+        std::print("{}", payload);
+        if (std::fflush(stdout) != 0) {
+            return std::unexpected(AppError{
+                .m_kind = ErrorKind::Internal,
+                .m_message = "Failed to flush stdout",
+            });
+        }
+        return {};
+    }
+    const auto mode = append_file ? (std::ios::out | std::ios::app) : (std::ios::out | std::ios::trunc);
+    std::ofstream file{options.m_output_path, mode};
+    if (!file) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::Internal,
+            .m_message = "Failed to open output file for writing",
+        });
+    }
+    file.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    if (!file) {
+        return std::unexpected(AppError{
+            .m_kind = ErrorKind::Internal,
+            .m_message = "Failed to write output file",
+        });
+    }
+    return {};
+}
+
+[[nodiscard]] static auto wait_for_repeat(std::size_t interval_s, const std::stop_token& stop_token) -> bool {
+    std::mutex mutex{};
+    std::condition_variable_any cond{};
+    std::unique_lock lock{mutex};
+    cond.wait_for(lock, stop_token, std::chrono::seconds{static_cast<std::int64_t>(interval_s)},
+                  [&] -> bool { return stop_token.stop_requested(); });
+    return !stop_token.stop_requested();
+}
+
 [[nodiscard]] static auto run_cli_or_json(const CliOptions& options) -> Result<int> {
     const CurlGlobalGuard curl_guard{};
-    const bool json_mode = options.m_mode == OutputMode::Json;
+    const bool machine_mode =
+        options.m_mode == OutputMode::Json || options.m_mode == OutputMode::Csv || options.m_mode == OutputMode::Quiet;
     const bool stderr_tty = is_tty_stderr();
     const bool stdout_tty = is_tty_stdout();
     const bool use_color = resolve_color(options.m_color, stdout_tty);
-    const bool show_progress = !json_mode && stderr_tty;
-
-    Model model = initial_model(options.m_config, TerminalSize{}, resolve_color(options.m_color, stderr_tty));
-    std::size_t frame = 0;
-    const auto emit = [&](const Msg& msg) -> void {
-        model = update(std::move(model), msg);
-        if (show_progress) {
-            model = update(std::move(model), TickMsg{.m_frame = ++frame});
-            const auto line = "\r\x1b[2K" + render_cli_progress(model);
-            write_stderr(line);
-        }
-    };
+    const bool show_progress = !machine_mode && stderr_tty;
 
     const std::stop_source stop_source{};
     const SignalCancellationGuard signal_guard{stop_source};
-    const auto result = run_speedtest(options.m_config, emit, stop_source.get_token());
+    const auto stop_token = stop_source.get_token();
 
-    if (show_progress) {
-        write_stderr("\r\x1b[2K");
-    }
+    bool first_iteration = true;
+    int exit_code = 0;
 
-    if (!result) {
-        if (result.error().m_kind == ErrorKind::Cancelled) {
-            if (!json_mode) {
-                write_stderr("Cancelled.\n");
+    while (true) {
+        Model model = initial_model(options.m_config, TerminalSize{}, resolve_color(options.m_color, stderr_tty));
+        std::size_t frame = 0;
+        const auto emit = [&](const Msg& msg) -> void {
+            model = update(std::move(model), msg);
+            if (show_progress) {
+                model = update(std::move(model), TickMsg{.m_frame = ++frame});
+                const auto line = "\r\x1b[2K" + render_cli_progress(model);
+                write_stderr(line);
             }
-            return EXIT_CANCELLED;
+        };
+
+        const auto result = run_speedtest(options.m_config, emit, stop_token);
+        if (show_progress) {
+            write_stderr("\r\x1b[2K");
         }
-        return std::unexpected(result.error());
+        if (!result) {
+            if (result.error().m_kind == ErrorKind::Cancelled) {
+                if (!machine_mode) {
+                    write_stderr("Cancelled.\n");
+                }
+                return EXIT_CANCELLED;
+            }
+            return std::unexpected(result.error());
+        }
+
+        const auto payload = format_non_tui_output(*result, options, use_color, first_iteration);
+        if (const auto written = emit_output(payload, options, !first_iteration); !written) {
+            return std::unexpected(written.error());
+        }
+        first_iteration = false;
+
+        if (const auto sla = check_thresholds(*result, options); !sla) {
+            write_stderr(sla.error().m_message + "\n");
+            exit_code = EXIT_THRESHOLD_FAILED;
+        }
+
+        if (options.m_repeat_interval_s == 0 || !wait_for_repeat(options.m_repeat_interval_s, stop_token)) {
+            break;
+        }
     }
-    if (json_mode) {
-        std::print("{}", format_json_result(*result));
-    } else {
-        std::print("{}", format_cli_summary(*result, use_color));
-    }
-    return 0;
+    return exit_code;
 }
 
 static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& stop_tok, const EmitFn& post_msg) noexcept
@@ -373,7 +450,9 @@ auto run_app(const CliOptions& options, std::string_view program_name) -> Result
         case OutputMode::Help: std::print("{}", format_help(program_name)); return 0;
         case OutputMode::Version: std::println("speedtest {}", VERSION); return 0;
         case OutputMode::Cli:
-        case OutputMode::Json: return run_cli_or_json(options);
+        case OutputMode::Json:
+        case OutputMode::Csv:
+        case OutputMode::Quiet: return run_cli_or_json(options);
         case OutputMode::Tui: return run_tui(options);
     }
     std::unreachable();
