@@ -29,6 +29,27 @@ struct QualityRating {
     return (static_cast<double>(bytes) * BITS_PER_BYTE) / (seconds * BITS_PER_MEGABIT);
 }
 
+struct ChunkBounds {
+    std::size_t m_default_bytes;
+    std::size_t m_min_bytes;
+    std::size_t m_max_bytes;
+};
+
+[[nodiscard]] constexpr auto
+adaptive_chunk_bytes(double per_stream_mbps, double target_seconds, ChunkBounds bounds) noexcept -> std::size_t {
+    if (per_stream_mbps <= 0.0 || target_seconds <= 0.0) {
+        return bounds.m_default_bytes;
+    }
+    const double target_bytes = (per_stream_mbps * BITS_PER_MEGABIT * target_seconds) / BITS_PER_BYTE;
+    if (target_bytes <= static_cast<double>(bounds.m_min_bytes)) {
+        return bounds.m_min_bytes;
+    }
+    if (target_bytes >= static_cast<double>(bounds.m_max_bytes)) {
+        return bounds.m_max_bytes;
+    }
+    return static_cast<std::size_t>(target_bytes);
+}
+
 [[nodiscard]] auto compute_latency_stats(std::span<const double> rtts_ms, std::size_t sent_count)
     -> std::optional<LatencyStats>;
 

@@ -133,6 +133,11 @@ static auto to_cpp_metadata(const SpMetadata& meta) -> speedtest::Metadata {
         .m_region = std::string{safe_sv(meta.region)},
         .m_country = std::string{safe_sv(meta.country)},
         .m_colo = std::string{safe_sv(meta.colo)},
+        .m_server_ip = std::string{safe_sv(meta.server_ip)},
+        .m_http_version = std::string{safe_sv(meta.http_version)},
+        .m_dns_ms = meta.dns_ms,
+        .m_tcp_connect_ms = meta.tcp_connect_ms,
+        .m_tls_handshake_ms = meta.tls_handshake_ms,
     };
 }
 
@@ -144,6 +149,11 @@ static auto to_c_metadata(const speedtest::Metadata& meta) noexcept -> SpMetadat
         .region = meta.m_region.c_str(),
         .country = meta.m_country.c_str(),
         .colo = meta.m_colo.c_str(),
+        .server_ip = meta.m_server_ip.c_str(),
+        .http_version = meta.m_http_version.c_str(),
+        .dns_ms = meta.m_dns_ms,
+        .tcp_connect_ms = meta.m_tcp_connect_ms,
+        .tls_handshake_ms = meta.m_tls_handshake_ms,
     };
 }
 

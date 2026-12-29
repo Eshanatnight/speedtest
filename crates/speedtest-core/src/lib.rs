@@ -295,7 +295,7 @@ impl Config {
 }
 
 /// Network and server metadata discovered during a test.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Metadata {
     pub ip: String,
@@ -304,6 +304,11 @@ pub struct Metadata {
     pub region: String,
     pub country: String,
     pub colo: String,
+    pub server_ip: String,
+    pub http_version: String,
+    pub dns_ms: f64,
+    pub tcp_connect_ms: f64,
+    pub tls_handshake_ms: f64,
 }
 
 impl Metadata {
@@ -317,6 +322,11 @@ impl Metadata {
                 region: cstr_owned(raw.region),
                 country: cstr_owned(raw.country),
                 colo: cstr_owned(raw.colo),
+                server_ip: cstr_owned(raw.server_ip),
+                http_version: cstr_owned(raw.http_version),
+                dns_ms: raw.dns_ms,
+                tcp_connect_ms: raw.tcp_connect_ms,
+                tls_handshake_ms: raw.tls_handshake_ms,
             }
         }
     }
@@ -328,6 +338,8 @@ impl Metadata {
         let region = cstring_lossy(&self.region);
         let country = cstring_lossy(&self.country);
         let colo = cstring_lossy(&self.colo);
+        let server_ip = cstring_lossy(&self.server_ip);
+        let http_version = cstring_lossy(&self.http_version);
         let raw = SpMetadata {
             ip: ip.as_ptr(),
             isp: isp.as_ptr(),
@@ -335,6 +347,11 @@ impl Metadata {
             region: region.as_ptr(),
             country: country.as_ptr(),
             colo: colo.as_ptr(),
+            server_ip: server_ip.as_ptr(),
+            http_version: http_version.as_ptr(),
+            dns_ms: self.dns_ms,
+            tcp_connect_ms: self.tcp_connect_ms,
+            tls_handshake_ms: self.tls_handshake_ms,
         };
         f(&raw)
     }
@@ -1118,6 +1135,7 @@ mod tests {
             region: "MH".to_owned(),
             country: "IN".to_owned(),
             colo: "BOM".to_owned(),
+            ..Metadata::default()
         }));
         model.apply(&Event::PingSampled {
             rtt_ms: Some(12.0),

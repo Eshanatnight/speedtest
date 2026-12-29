@@ -41,6 +41,10 @@ static constexpr long HTTP_OK_MIN = 200;
 static constexpr long HTTP_OK_MAX = 300;
 static constexpr double MICROSECONDS_PER_MS = 1000.0;
 static constexpr std::size_t SAMPLE_RESERVE_SLACK = 8;
+static constexpr double ADAPTIVE_CHUNK_TARGET_S = 2.5;
+static constexpr std::size_t MIN_CHUNK_BYTES = 1UZ * BYTES_PER_MIB;
+static constexpr std::size_t MAX_DOWNLOAD_CHUNK_BYTES = 256UZ * BYTES_PER_MIB;
+static constexpr std::size_t MAX_UPLOAD_CHUNK_BYTES = 64UZ * BYTES_PER_MIB;
 
 // Immutable zero-filled payload chunk reused across all upload streams.
 static const std::array<char, UPLOAD_BUFFER_BYTES> s_upload_payload{};
@@ -85,6 +89,8 @@ struct HeaderTimingState {
 
 struct DownloadStreamState {
     std::uint64_t m_bytes = 0;
+    std::size_t m_chunk_size = 0;
+    std::string m_base_url;
     std::string m_url;
     CurlEasy m_handle;
 };
@@ -93,8 +99,17 @@ struct UploadStreamState {
     std::uint64_t m_sent_total = 0;
     std::size_t m_chunk_remaining = 0;
     std::size_t m_chunk_size = 0;
+    std::string m_base_url;
     std::string m_url;
     CurlEasy m_handle;
+};
+
+struct TransferDrainState {
+    double m_elapsed_s = 0.0;
+    double m_target_s = 0.0;
+    double m_last_total_mbps = 0.0;
+    int m_still_running = 0;
+    std::optional<std::string> m_first_error{};
 };
 } // namespace
 
@@ -241,9 +256,48 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config, co
     return meta;
 }
 
-[[nodiscard]] static auto measure_latency(const SpeedTestConfig& config,
-                                          const EmitFn& emit,
-                                          const std::stop_token& stop_token) -> Result<std::optional<LatencyStats>> {
+[[nodiscard]] static auto http_version_label(long version) noexcept -> std::string_view {
+    switch (version) {
+        case CURL_HTTP_VERSION_1_0: return "HTTP/1.0";
+        case CURL_HTTP_VERSION_1_1: return "HTTP/1.1";
+        case CURL_HTTP_VERSION_2_0: return "HTTP/2";
+        case CURL_HTTP_VERSION_3: return "HTTP/3";
+        default: return "";
+    }
+}
+
+static auto capture_connection_diagnostics(CURL* easy, Metadata& meta) -> void {
+    const char* primary_ip = nullptr;
+    if (curl_easy_getinfo(easy, CURLINFO_PRIMARY_IP, &primary_ip) == CURLE_OK && primary_ip != nullptr) {
+        meta.m_server_ip = primary_ip;
+    }
+    long http_ver = 0;
+    if (curl_easy_getinfo(easy, CURLINFO_HTTP_VERSION, &http_ver) == CURLE_OK) {
+        const auto label = http_version_label(http_ver);
+        if (!label.empty()) {
+            meta.m_http_version = std::string{label};
+        }
+    }
+    curl_off_t namelookup_us = 0;
+    curl_off_t connect_us = 0;
+    curl_off_t appconnect_us = 0;
+    curl_easy_getinfo(easy, CURLINFO_NAMELOOKUP_TIME_T, &namelookup_us);
+    curl_easy_getinfo(easy, CURLINFO_CONNECT_TIME_T, &connect_us);
+    curl_easy_getinfo(easy, CURLINFO_APPCONNECT_TIME_T, &appconnect_us);
+    if (namelookup_us > 0 && meta.m_dns_ms <= 0.0) {
+        meta.m_dns_ms = static_cast<double>(namelookup_us) / MICROSECONDS_PER_MS;
+    }
+    if (connect_us >= namelookup_us && connect_us > 0 && meta.m_tcp_connect_ms <= 0.0) {
+        meta.m_tcp_connect_ms = static_cast<double>(connect_us - namelookup_us) / MICROSECONDS_PER_MS;
+    }
+    if (appconnect_us >= connect_us && appconnect_us > 0 && meta.m_tls_handshake_ms <= 0.0) {
+        meta.m_tls_handshake_ms = static_cast<double>(appconnect_us - connect_us) / MICROSECONDS_PER_MS;
+    }
+}
+
+[[nodiscard]] static auto
+measure_latency(const SpeedTestConfig& config, Metadata& meta, const EmitFn& emit, const std::stop_token& stop_token)
+    -> Result<std::optional<LatencyStats>> {
     emit(PhaseChangedMsg{.m_phase = Phase::Ping});
 
     const CurlEasy easy{curl_easy_init()};
@@ -261,7 +315,10 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config, co
     HeaderTimingState warmup_timing{};
     curl_easy_setopt(easy.get(), CURLOPT_HEADERFUNCTION, header_timing_callback);
     curl_easy_setopt(easy.get(), CURLOPT_HEADERDATA, &warmup_timing);
-    [[maybe_unused]] const CURLcode warmup_rc = curl_easy_perform(easy.get());
+    if (curl_easy_perform(easy.get()) == CURLE_OK) {
+        capture_connection_diagnostics(easy.get(), meta);
+        emit(MetadataReceivedMsg{.m_metadata = meta});
+    }
 
     std::vector<double> rtts_ms;
     rtts_ms.reserve(config.m_ping_count);
@@ -299,13 +356,11 @@ static auto apply_common_easy_opts(CURL* easy, const SpeedTestConfig& config, co
     return compute_latency_stats(rtts_ms, config.m_ping_count);
 }
 
-template <class StreamState, class ConfigureFn>
+template <class StreamState, class ConfigureFn, class RecycleFn>
 static auto drain_completed_transfers(CURLM* multi,
-                                      double elapsed_s,
-                                      double target_s,
-                                      int& still_running,
-                                      std::optional<std::string>& first_error,
-                                      const ConfigureFn& configure_handle) -> void {
+                                      TransferDrainState& state,
+                                      const ConfigureFn& configure_handle,
+                                      const RecycleFn& recycle_stream) -> void {
     const CURLMsg* msg = nullptr;
     int msgs_left = 0;
     while ((msg = curl_multi_info_read(multi, &msgs_left)) != nullptr) {
@@ -315,19 +370,20 @@ static auto drain_completed_transfers(CURLM* multi,
         void* raw_ptr = nullptr;
         curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &raw_ptr);
         auto* stream = static_cast<StreamState*>(raw_ptr);
-        if (msg->data.result != CURLE_OK && !first_error) {
-            first_error = curl_easy_strerror(msg->data.result);
+        if (msg->data.result != CURLE_OK && !state.m_first_error) {
+            state.m_first_error = curl_easy_strerror(msg->data.result);
         }
         curl_multi_remove_handle(multi, msg->easy_handle);
-        if (elapsed_s < target_s && stream != nullptr && msg->data.result == CURLE_OK) {
+        if (state.m_elapsed_s < state.m_target_s && stream != nullptr && msg->data.result == CURLE_OK) {
+            recycle_stream(*stream, state.m_last_total_mbps);
             configure_handle(*stream);
             curl_multi_add_handle(multi, stream->m_handle.get());
-            still_running = 1;
+            state.m_still_running = 1;
         }
     }
 }
 
-template <class StreamState, class InitFn, class ConfigureFn, class BytesFn, class MakeMsgFn>
+template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, class BytesFn, class MakeMsgFn>
 [[nodiscard]] static auto run_multi_transfer(const SpeedTestConfig& config,
                                              Phase phase,
                                              std::string_view label,
@@ -335,6 +391,7 @@ template <class StreamState, class InitFn, class ConfigureFn, class BytesFn, cla
                                              const std::stop_token& stop_token,
                                              const InitFn& init_stream,
                                              const ConfigureFn& configure_handle,
+                                             const RecycleFn& recycle_stream,
                                              const BytesFn& bytes_of,
                                              const MakeMsgFn& make_msg) -> Result<TransferStats> {
     emit(PhaseChangedMsg{.m_phase = phase});
@@ -382,43 +439,43 @@ template <class StreamState, class InitFn, class ConfigureFn, class BytesFn, cla
     std::uint64_t last_sample_bytes = 0;
     std::vector<TransferSample> samples;
     samples.reserve(static_cast<std::size_t>(target_s / SAMPLE_INTERVAL_S) + SAMPLE_RESERVE_SLACK);
-    std::optional<std::string> first_error;
+    TransferDrainState drain{.m_elapsed_s = 0.0, .m_target_s = target_s};
 
-    int still_running = 0;
     while (true) {
         if (stop_token.stop_requested()) {
             remove_all();
             return std::unexpected(AppError{.m_kind = ErrorKind::Cancelled, .m_message = "Cancelled"});
         }
 
-        const auto multi_code = curl_multi_perform(multi.get(), &still_running);
+        const auto multi_code = curl_multi_perform(multi.get(), &drain.m_still_running);
         if (multi_code != CURLM_OK) {
-            first_error = curl_multi_strerror(multi_code);
+            drain.m_first_error = curl_multi_strerror(multi_code);
             break;
         }
 
         const auto now = Clock::now();
-        const double elapsed_s = std::chrono::duration<double>(now - start).count();
+        drain.m_elapsed_s = std::chrono::duration<double>(now - start).count();
 
-        drain_completed_transfers<StreamState, ConfigureFn>(multi.get(), elapsed_s, target_s, still_running,
-                                                            first_error, configure_handle);
+        drain_completed_transfers<StreamState, ConfigureFn, RecycleFn>(multi.get(), drain, configure_handle,
+                                                                       recycle_stream);
 
         const double delta_t = std::chrono::duration<double>(now - last_sample_time).count();
-        if (delta_t >= SAMPLE_INTERVAL_S || elapsed_s >= target_s) {
+        if (delta_t >= SAMPLE_INTERVAL_S || drain.m_elapsed_s >= target_s) {
             const std::uint64_t bytes = total_bytes_fn();
             const double inst_mbps = compute_mbps(bytes - last_sample_bytes, delta_t);
+            drain.m_last_total_mbps = inst_mbps;
             const TransferSample sample{
-                .m_elapsed_s = elapsed_s,
+                .m_elapsed_s = drain.m_elapsed_s,
                 .m_bytes = bytes,
                 .m_mbps = inst_mbps,
             };
             samples.push_back(sample);
-            emit(make_msg(sample, std::clamp(elapsed_s / target_s, 0.0, 1.0)));
+            emit(make_msg(sample, std::clamp(drain.m_elapsed_s / target_s, 0.0, 1.0)));
             last_sample_time = now;
             last_sample_bytes = bytes;
         }
 
-        if (elapsed_s >= target_s || still_running == 0) {
+        if (drain.m_elapsed_s >= target_s || drain.m_still_running == 0) {
             break;
         }
         curl_multi_poll(multi.get(), nullptr, 0, MULTI_POLL_TIMEOUT_MS, nullptr);
@@ -428,10 +485,10 @@ template <class StreamState, class InitFn, class ConfigureFn, class BytesFn, cla
 
     const std::uint64_t final_bytes = total_bytes_fn();
     const double final_elapsed_s = std::chrono::duration<double>(Clock::now() - start).count();
-    if (final_bytes == 0 && first_error) {
+    if (final_bytes == 0 && drain.m_first_error) {
         return std::unexpected(AppError{
             .m_kind = ErrorKind::Network,
-            .m_message = std::format("{} test failed: {}", label, *first_error),
+            .m_message = std::format("{} test failed: {}", label, *drain.m_first_error),
         });
     }
     return compute_transfer_stats(samples, final_bytes, final_elapsed_s);
@@ -457,11 +514,22 @@ static auto configure_download_handle(DownloadStreamState& stream,
     return run_multi_transfer<DownloadStreamState>(
         config, Phase::Download, "Download", emit, stop_token,
         [&config](DownloadStreamState& stream, std::size_t idx) -> void {
-            stream.m_url =
-                std::format("{}/__down?bytes={}", stream_base_url(config, idx), config.m_download_chunk_bytes);
+            stream.m_base_url = stream_base_url(config, idx);
+            stream.m_chunk_size = config.m_download_chunk_bytes;
+            stream.m_url = std::format("{}/__down?bytes={}", stream.m_base_url, stream.m_chunk_size);
         },
         [&config, &headers](DownloadStreamState& stream) -> void {
             configure_download_handle(stream, config, headers.get());
+        },
+        [&config](DownloadStreamState& stream, double total_mbps) -> void {
+            const double per_stream = total_mbps / static_cast<double>(std::max<std::size_t>(1, config.m_stream_count));
+            stream.m_chunk_size = adaptive_chunk_bytes(per_stream, ADAPTIVE_CHUNK_TARGET_S,
+                                                       ChunkBounds{
+                                                           .m_default_bytes = config.m_download_chunk_bytes,
+                                                           .m_min_bytes = MIN_CHUNK_BYTES,
+                                                           .m_max_bytes = MAX_DOWNLOAD_CHUNK_BYTES,
+                                                       });
+            stream.m_url = std::format("{}/__down?bytes={}", stream.m_base_url, stream.m_chunk_size);
         },
         [](const DownloadStreamState& stream) noexcept -> std::uint64_t { return stream.m_bytes; },
         [](const TransferSample& sample, double progress) noexcept -> Msg {
@@ -495,11 +563,22 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
     return run_multi_transfer<UploadStreamState>(
         config, Phase::Upload, "Upload", emit, stop_token,
         [&config](UploadStreamState& stream, std::size_t idx) -> void {
+            stream.m_base_url = stream_base_url(config, idx);
             stream.m_chunk_size = config.m_upload_chunk_bytes;
-            stream.m_url = std::format("{}/__up?bytes={}", stream_base_url(config, idx), stream.m_chunk_size);
+            stream.m_url = std::format("{}/__up?bytes={}", stream.m_base_url, stream.m_chunk_size);
         },
         [&config, &headers](UploadStreamState& stream) -> void {
             configure_upload_handle(stream, config, headers.get());
+        },
+        [&config](UploadStreamState& stream, double total_mbps) -> void {
+            const double per_stream = total_mbps / static_cast<double>(std::max<std::size_t>(1, config.m_stream_count));
+            stream.m_chunk_size = adaptive_chunk_bytes(per_stream, ADAPTIVE_CHUNK_TARGET_S,
+                                                       ChunkBounds{
+                                                           .m_default_bytes = config.m_upload_chunk_bytes,
+                                                           .m_min_bytes = MIN_CHUNK_BYTES,
+                                                           .m_max_bytes = MAX_UPLOAD_CHUNK_BYTES,
+                                                       });
+            stream.m_url = std::format("{}/__up?bytes={}", stream.m_base_url, stream.m_chunk_size);
         },
         [](const UploadStreamState& stream) noexcept -> std::uint64_t { return stream.m_sent_total; },
         [](const TransferSample& sample, double progress) noexcept -> Msg {
@@ -518,7 +597,7 @@ CurlGlobalGuard::~CurlGlobalGuard() {
 auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std::stop_token& stop_token)
     -> Result<TestResult> {
     emit(PhaseChangedMsg{.m_phase = Phase::Metadata});
-    const Metadata meta = fetch_metadata(config, stop_token);
+    Metadata meta = fetch_metadata(config, stop_token);
     if (stop_token.stop_requested()) {
         return std::unexpected(AppError{.m_kind = ErrorKind::Cancelled, .m_message = "Cancelled"});
     }
@@ -526,7 +605,7 @@ auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std:
 
     std::optional<LatencyStats> latency{};
     if (config.m_run_latency) {
-        const auto lat_res = measure_latency(config, emit, stop_token);
+        const auto lat_res = measure_latency(config, meta, emit, stop_token);
         if (!lat_res) {
             return std::unexpected(lat_res.error());
         }

@@ -63,6 +63,11 @@ pub struct SpMetadata {
     pub region: *const c_char,
     pub country: *const c_char,
     pub colo: *const c_char,
+    pub server_ip: *const c_char,
+    pub http_version: *const c_char,
+    pub dns_ms: c_double,
+    pub tcp_connect_ms: c_double,
+    pub tls_handshake_ms: c_double,
 }
 
 impl Default for SpMetadata {
@@ -74,6 +79,11 @@ impl Default for SpMetadata {
             region: std::ptr::null(),
             country: std::ptr::null(),
             colo: std::ptr::null(),
+            server_ip: std::ptr::null(),
+            http_version: std::ptr::null(),
+            dns_ms: 0.0,
+            tcp_connect_ms: 0.0,
+            tls_handshake_ms: 0.0,
         }
     }
 }

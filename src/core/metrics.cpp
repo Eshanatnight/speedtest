@@ -524,7 +524,12 @@ auto format_json_result(const TestResult& result) -> std::string {
                        "    \"city\": \"{}\",\n"
                        "    \"region\": \"{}\",\n"
                        "    \"country\": \"{}\",\n"
-                       "    \"colo\": \"{}\"\n"
+                       "    \"colo\": \"{}\",\n"
+                       "    \"server_ip\": \"{}\",\n"
+                       "    \"http_version\": \"{}\",\n"
+                       "    \"dns_ms\": {:.2f},\n"
+                       "    \"tcp_connect_ms\": {:.2f},\n"
+                       "    \"tls_handshake_ms\": {:.2f}\n"
                        "  }},\n"
                        "  \"latency\": {},\n"
                        "  \"download\": {},\n"
@@ -533,8 +538,11 @@ auto format_json_result(const TestResult& result) -> std::string {
                        json_escape(VERSION), json_escape(result.m_endpoint), result.m_streams,
                        json_escape(result.m_metadata.m_ip), json_escape(result.m_metadata.m_isp),
                        json_escape(result.m_metadata.m_city), json_escape(result.m_metadata.m_region),
-                       json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo), latency_json,
-                       transfer_json(result.m_download), transfer_json(result.m_upload));
+                       json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo),
+                       json_escape(result.m_metadata.m_server_ip), json_escape(result.m_metadata.m_http_version),
+                       result.m_metadata.m_dns_ms, result.m_metadata.m_tcp_connect_ms,
+                       result.m_metadata.m_tls_handshake_ms, latency_json, transfer_json(result.m_download),
+                       transfer_json(result.m_upload));
 }
 
 } // namespace speedtest
