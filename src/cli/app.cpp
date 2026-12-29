@@ -372,7 +372,33 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
         model = update(std::move(model), ToggleGraphModeMsg{});
         return true;
     }
+    if (event == ftxui::Event::Character('h') || event == ftxui::Event::Character('H')) {
+        model = update(std::move(model), ToggleHistoryMsg{});
+        return true;
+    }
     return false;
+}
+
+[[nodiscard]] static auto load_tui_history_rows(std::size_t limit) -> std::vector<HistoryRow> {
+    const auto path = default_history_path();
+    if (!path) {
+        return {};
+    }
+    const auto loaded = load_history(*path, limit);
+    std::vector<HistoryRow> rows;
+    rows.reserve(loaded.size());
+    for (const auto& entry : loaded) {
+        rows.push_back(HistoryRow{
+            .m_timestamp = entry.m_timestamp,
+            .m_colo = entry.m_colo,
+            .m_grade = entry.m_grade,
+            .m_bloat_grade = entry.m_bloat_grade,
+            .m_ping_avg_ms = entry.m_ping_avg_ms,
+            .m_download_mbps = entry.m_download_mbps,
+            .m_upload_mbps = entry.m_upload_mbps,
+        });
+    }
+    return rows;
 }
 
 [[nodiscard]] static auto run_tui(const CliOptions& options) -> Result<int> {
@@ -388,6 +414,7 @@ static auto execute_worker(const SpeedTestConfig& cfg, const std::stop_token& st
 
     // Model is mutated strictly on the FTXUI UI thread via screen.Post / Event handlers.
     Model model = initial_model(options.m_config, TerminalSize{}, resolve_color(options.m_color, true));
+    model = update(std::move(model), HistoryLoadedMsg{.m_rows = load_tui_history_rows(DEFAULT_HISTORY_LIMIT)});
     model = update(std::move(model), PhaseChangedMsg{.m_phase = Phase::Metadata});
     std::atomic<std::size_t> active_run_id{model.m_run_id};
     std::atomic<bool> animating{true};

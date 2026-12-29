@@ -1,5 +1,7 @@
 //! Main GPUI view driving the C++ `speedtest-core` model and runner.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -8,9 +10,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, linear_color_stop,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent, ParentElement as _, Pixels,
+    Render, StatefulInteractiveElement as _, Styled as _, Task, Window, div, linear_color_stop,
     linear_gradient, prelude::FluentBuilder as _, px, relative,
 };
 use speedtest_core::{
@@ -24,6 +26,7 @@ use crate::charts::{
     TransferChartSpec, latency_chart_canvas, overlay_chart_canvas, speed_dial_canvas,
     transfer_chart_canvas, whisker_bar_canvas,
 };
+use crate::history::{HistoryEntry, append_history, load_history};
 use crate::prefs::{
     GuiPreferences, ThemeChoice, format_csv_export, format_markdown_summary, load_preferences,
     save_preferences, write_export_file,
@@ -73,7 +76,15 @@ struct DialCardSpec<'a> {
     palette: SeriesPalette,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChartSlot {
+    Download,
+    Upload,
+}
+
 struct TransferCardSpec<'a> {
+    id: &'a str,
+    slot: ChartSlot,
     title: &'a str,
     empty_label: &'a str,
     samples: &'a [TransferSample],
@@ -94,6 +105,12 @@ pub struct SpeedTestView {
     runner: Arc<Runner>,
     graph_mode: GraphMode,
     show_settings: bool,
+    show_history: bool,
+    history_entries: Vec<HistoryEntry>,
+    dl_hover_frac: Option<f32>,
+    ul_hover_frac: Option<f32>,
+    dl_bounds: Rc<Cell<Bounds<Pixels>>>,
+    ul_bounds: Rc<Cell<Bounds<Pixels>>>,
     endpoint_input: Entity<InputState>,
     endpoint_error: Option<String>,
     status_feedback: Option<String>,
@@ -135,6 +152,12 @@ impl SpeedTestView {
             runner,
             graph_mode: GraphMode::Split,
             show_settings: false,
+            show_history: false,
+            history_entries: load_history(),
+            dl_hover_frac: None,
+            ul_hover_frac: None,
+            dl_bounds: Rc::new(Cell::new(Bounds::default())),
+            ul_bounds: Rc::new(Cell::new(Bounds::default())),
             endpoint_input,
             endpoint_error: None,
             status_feedback: None,
@@ -277,6 +300,10 @@ impl SpeedTestView {
                         }
                         view.model.apply(&event);
                         view.snapshot = view.model.snapshot();
+                        if matches!(event, Event::Finished) {
+                            append_history(&view.snapshot);
+                            view.history_entries = load_history();
+                        }
                         cx.notify();
                         true
                     })
@@ -451,6 +478,13 @@ impl SpeedTestView {
                 self.show_settings = !self.show_settings;
                 cx.notify();
             }
+            "h" => {
+                self.show_history = !self.show_history;
+                if self.show_history {
+                    self.history_entries = load_history();
+                }
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -579,6 +613,23 @@ impl SpeedTestView {
                                 "Hide IP"
                             })
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_privacy(cx))),
+                    )
+                    .child(
+                        Button::new("btn-history")
+                            .ghost()
+                            .small()
+                            .label(if self.show_history {
+                                "Hide History"
+                            } else {
+                                "History"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_history = !this.show_history;
+                                if this.show_history {
+                                    this.history_entries = load_history();
+                                }
+                                cx.notify();
+                            })),
                     )
                     .child(
                         Button::new("btn-settings")
@@ -1276,8 +1327,14 @@ impl SpeedTestView {
         )
     }
 
-    fn render_transfer_card(&self, spec: TransferCardSpec<'_>) -> impl IntoElement {
+    fn render_transfer_card(
+        &self,
+        spec: TransferCardSpec<'_>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let TransferCardSpec {
+            id,
+            slot,
             title,
             empty_label,
             samples,
@@ -1288,6 +1345,14 @@ impl SpeedTestView {
             palette,
         } = spec;
         let t = self.theme;
+        let hover_frac = match slot {
+            ChartSlot::Download => self.dl_hover_frac,
+            ChartSlot::Upload => self.ul_hover_frac,
+        };
+        let bounds_slot = match slot {
+            ChartSlot::Download => Rc::clone(&self.dl_bounds),
+            ChartSlot::Upload => Rc::clone(&self.ul_bounds),
+        };
         let sample_peak = samples
             .iter()
             .map(|s| s.mbps.max(0.0))
@@ -1306,6 +1371,25 @@ impl SpeedTestView {
         } else {
             String::new()
         };
+        let hover_text = hover_frac.and_then(|frac| {
+            let target_s = f64::from(frac) * x_max_s;
+            samples
+                .iter()
+                .min_by(|a, b| {
+                    (a.elapsed_s - target_s)
+                        .abs()
+                        .total_cmp(&(b.elapsed_s - target_s).abs())
+                })
+                .map(|s| {
+                    format!(
+                        "{:.1}s · {} · {}",
+                        s.elapsed_s,
+                        self.prefs.unit.format_speed(s.mbps),
+                        format_bytes(s.bytes)
+                    )
+                })
+        });
+        let bounds_for_move = Rc::clone(&bounds_slot);
 
         card(
             t,
@@ -1345,6 +1429,20 @@ impl SpeedTestView {
                                     .text_color(t.text)
                                     .child(headline),
                             )
+                        })
+                        .when_some(hover_text, |el, txt| {
+                            el.child(
+                                div()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(t.surface_elevated)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .text_xs()
+                                    .text_color(t.text_muted)
+                                    .child(txt),
+                            )
                         }),
                 )
                 .when_some(stats, |el, st| {
@@ -1364,8 +1462,31 @@ impl SpeedTestView {
                 .child(render_y_axis(y_max, true, t))
                 .child(
                     div()
+                        .id(id.to_owned())
                         .flex_1()
                         .relative()
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if !*hovered {
+                                match slot {
+                                    ChartSlot::Download => this.dl_hover_frac = None,
+                                    ChartSlot::Upload => this.ul_hover_frac = None,
+                                }
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                            let b = bounds_for_move.get();
+                            let w = f32::from(b.size.width);
+                            if w > 1.0 {
+                                let frac = ((f32::from(ev.position.x) - f32::from(b.origin.x)) / w)
+                                    .clamp(0.0, 1.0);
+                                match slot {
+                                    ChartSlot::Download => this.dl_hover_frac = Some(frac),
+                                    ChartSlot::Upload => this.ul_hover_frac = Some(frac),
+                                }
+                                cx.notify();
+                            }
+                        }))
                         .child(transfer_chart_canvas(TransferChartSpec {
                             samples: samples.to_vec(),
                             y_max,
@@ -1375,6 +1496,8 @@ impl SpeedTestView {
                             theme: t,
                             is_active,
                             pulse_phase: self.pulse_phase(),
+                            hover_frac,
+                            bounds_slot: Some(bounds_slot),
                         }))
                         .when(samples.is_empty(), |el| {
                             el.child(
@@ -1677,6 +1800,102 @@ impl SpeedTestView {
             .child(inner)
     }
 
+    fn render_history_panel(&self) -> impl IntoElement {
+        let t = self.theme;
+        let unit = self.prefs.unit;
+        let latest = self.history_entries.first();
+        let prev = self.history_entries.get(1);
+        let delta_text = latest.zip(prev).map(|(cur, old)| {
+            format!(
+                "vs prev: ↓ {:+.1} Mbps  ↑ {:+.1} Mbps  ping {:+.1} ms",
+                cur.download_mbps - old.download_mbps,
+                cur.upload_mbps - old.upload_mbps,
+                cur.ping_avg_ms - old.ping_avg_ms,
+            )
+        });
+
+        card(t, t.border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(t.download.end)
+                            .child("RECENT RUN HISTORY"),
+                    )
+                    .when_some(delta_text, |el, txt| {
+                        el.child(div().text_xs().text_color(t.text_muted).child(txt))
+                    }),
+            )
+            .when(self.history_entries.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.text_dim)
+                        .child("No saved runs yet."),
+                )
+            })
+            .children(self.history_entries.iter().take(6).map(|entry| {
+                let ts = if entry.timestamp.is_empty() {
+                    "—"
+                } else {
+                    entry.timestamp.as_str()
+                };
+                let colo = if entry.colo.is_empty() {
+                    "—"
+                } else {
+                    entry.colo.as_str()
+                };
+                let grade = if entry.grade.is_empty() {
+                    "—"
+                } else {
+                    entry.grade.as_str()
+                };
+                let bloat = if entry.bloat_grade.is_empty() {
+                    "—"
+                } else {
+                    entry.bloat_grade.as_str()
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .gap_4()
+                    .child(div().text_color(t.text_dim).child(ts.to_owned()))
+                    .child(div().text_color(t.text_muted).child(colo.to_owned()))
+                    .child(
+                        div()
+                            .text_color(t.ping_mid)
+                            .child(format!("{:.1} ms", entry.ping_avg_ms)),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.download.mid)
+                            .child(format!("↓ {}", unit.format_speed(entry.download_mbps))),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.upload.mid)
+                            .child(format!("↑ {}", unit.format_speed(entry.upload_mbps))),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.grade_color(grade))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .child(format!("{grade} / bloat {bloat}")),
+                    )
+            }))
+    }
+
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let s = &self.snapshot;
@@ -1731,6 +1950,7 @@ impl SpeedTestView {
                                     .child(kbd_hint("G", &format!("View: {view_label}"), t)),
                             )
                             .child(kbd_hint("S", "Settings", t))
+                            .child(kbd_hint("H", "History", t))
                             .child(kbd_hint("Esc", "Cancel", t)),
                     )
                     .child(format!("run #{}  ·  {}", s.run_id, host)),
@@ -1768,26 +1988,36 @@ impl Render for SpeedTestView {
                 .flex()
                 .flex_1()
                 .gap_3()
-                .child(self.render_transfer_card(TransferCardSpec {
-                    title: "DOWNLOAD THROUGHPUT",
-                    empty_label: "awaiting download samples...",
-                    samples: &s.download_samples,
-                    stats: s.download.as_ref(),
-                    current_mbps: s.download_current_mbps,
-                    elapsed_s: s.download_elapsed_s,
-                    is_active: dl_active,
-                    palette: t.download,
-                }))
-                .child(self.render_transfer_card(TransferCardSpec {
-                    title: "UPLOAD THROUGHPUT",
-                    empty_label: "awaiting upload samples...",
-                    samples: &s.upload_samples,
-                    stats: s.upload.as_ref(),
-                    current_mbps: s.upload_current_mbps,
-                    elapsed_s: s.upload_elapsed_s,
-                    is_active: ul_active,
-                    palette: t.upload,
-                }))
+                .child(self.render_transfer_card(
+                    TransferCardSpec {
+                        id: "chart-dl",
+                        slot: ChartSlot::Download,
+                        title: "DOWNLOAD THROUGHPUT",
+                        empty_label: "awaiting download samples...",
+                        samples: &s.download_samples,
+                        stats: s.download.as_ref(),
+                        current_mbps: s.download_current_mbps,
+                        elapsed_s: s.download_elapsed_s,
+                        is_active: dl_active,
+                        palette: t.download,
+                    },
+                    cx,
+                ))
+                .child(self.render_transfer_card(
+                    TransferCardSpec {
+                        id: "chart-ul",
+                        slot: ChartSlot::Upload,
+                        title: "UPLOAD THROUGHPUT",
+                        empty_label: "awaiting upload samples...",
+                        samples: &s.upload_samples,
+                        stats: s.upload.as_ref(),
+                        current_mbps: s.upload_current_mbps,
+                        elapsed_s: s.upload_elapsed_s,
+                        is_active: ul_active,
+                        palette: t.upload,
+                    },
+                    cx,
+                ))
                 .into_any_element(),
             GraphMode::Overlay => self.render_overlay_card().into_any_element(),
         };
@@ -1807,6 +2037,9 @@ impl Render for SpeedTestView {
             .child(self.render_stepper())
             .when(self.show_settings, |el| {
                 el.child(self.render_settings_bar(cx))
+            })
+            .when(self.show_history, |el| {
+                el.child(self.render_history_panel())
             })
             .child(
                 div()
