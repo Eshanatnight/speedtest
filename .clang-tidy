@@ -15,4 +15,4 @@ Checks: >
   -google-runtime-int,
   -readability-redundant-member-init
 WarningsAsErrors: '*'
-HeaderFilterRegex: '/src/[^/]*$'
+HeaderFilterRegex: '/src/.*\.hpp$'

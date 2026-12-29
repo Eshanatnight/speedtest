@@ -1,7 +1,7 @@
 #ifndef STATE_HPP
 #define STATE_HPP
 
-#include "domain.hpp"
+#include "core/domain.hpp"
 
 namespace speedtest {
 

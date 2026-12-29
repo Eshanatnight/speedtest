@@ -1,6 +1,6 @@
-#include "app.hpp"
-#include "domain.hpp"
-#include "parse.hpp"
+#include "cli/app.hpp"
+#include "cli/cli.hpp"
+#include "core/domain.hpp"
 
 #include <cstddef>
 #include <cstdio>

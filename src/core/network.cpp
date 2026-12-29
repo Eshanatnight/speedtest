@@ -1,8 +1,8 @@
-#include "network.hpp"
+#include "core/network.hpp"
 
-#include "domain.hpp"
-#include "metrics.hpp"
-#include "parse.hpp"
+#include "core/domain.hpp"
+#include "core/metrics.hpp"
+#include "core/parse.hpp"
 
 #include <curl/curl.h>
 #include <curl/easy.h>

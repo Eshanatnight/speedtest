@@ -1,6 +1,6 @@
-#include "metrics.hpp"
+#include "core/metrics.hpp"
 
-#include "domain.hpp"
+#include "core/domain.hpp"
 
 #include <algorithm>
 #include <array>
@@ -535,57 +535,6 @@ auto format_json_result(const TestResult& result) -> std::string {
                        json_escape(result.m_metadata.m_city), json_escape(result.m_metadata.m_region),
                        json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo), latency_json,
                        transfer_json(result.m_download), transfer_json(result.m_upload));
-}
-
-auto format_cli_summary(const TestResult& result, bool use_color) -> std::string {
-    const std::string_view reset = use_color ? "\x1b[0m" : "";
-    const std::string_view bold = use_color ? "\x1b[1m" : "";
-    const std::string_view dim = use_color ? "\x1b[2m" : "";
-    const std::string_view green = use_color ? "\x1b[32m" : "";
-    const std::string_view magenta = use_color ? "\x1b[35m" : "";
-    const std::string_view yellow = use_color ? "\x1b[33m" : "";
-
-    std::string out;
-    out += std::format("{}speedtest v{}{}\n", bold, VERSION, reset);
-    out += std::format("  {}Endpoint :{} {}\n", dim, reset, result.m_endpoint);
-    if (!result.m_metadata.m_ip.empty()) {
-        out += std::format("  {}IP       :{} {}\n", dim, reset, result.m_metadata.m_ip);
-    }
-    if (!result.m_metadata.m_isp.empty()) {
-        out += std::format("  {}ISP      :{} {}\n", dim, reset, result.m_metadata.m_isp);
-    }
-    out += std::format("  {}Location :{} {}\n", dim, reset, format_location(result.m_metadata));
-    out += std::format("  {}Streams  :{} {}\n\n", dim, reset, result.m_streams);
-
-    if (result.m_latency) {
-        const auto& lat = *result.m_latency;
-        out += std::format("  {}Latency  :{} {}{:.2f} ms{}  {}(min {:.2f} | med {:.2f} | p95 {:.2f} | max {:.2f} | "
-                           "jitter {:.2f} | loss {:.1f}%){}\n",
-                           dim, reset, yellow, lat.m_avg_ms, reset, dim, lat.m_min_ms, lat.m_median_ms, lat.m_p95_ms,
-                           lat.m_max_ms, lat.m_jitter_ms, lat.m_packet_loss_pct, reset);
-    } else {
-        out += std::format("  {}Latency  :{} N/A\n", dim, reset);
-    }
-
-    if (result.m_download) {
-        const auto& down = *result.m_download;
-        out += std::format("  {}Download :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, green,
-                           format_speed(down.m_mbps), reset, dim, format_speed(down.m_peak_mbps),
-                           format_bytes(down.m_bytes), down.m_elapsed_s, reset);
-    } else {
-        out += std::format("  {}Download :{} N/A\n", dim, reset);
-    }
-
-    if (result.m_upload) {
-        const auto& upl = *result.m_upload;
-        out += std::format("  {}Upload   :{} {}{}{}  {}(peak {} | {} in {:.2f}s){}\n", dim, reset, magenta,
-                           format_speed(upl.m_mbps), reset, dim, format_speed(upl.m_peak_mbps),
-                           format_bytes(upl.m_bytes), upl.m_elapsed_s, reset);
-    } else {
-        out += std::format("  {}Upload   :{} N/A\n", dim, reset);
-    }
-
-    return out;
 }
 
 } // namespace speedtest

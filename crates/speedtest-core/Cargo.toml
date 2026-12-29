@@ -1,0 +1,16 @@
+[package]
+name = "speedtest-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Safe Rust bindings to the C++23 speedtest core and libcurl runner library."
+
+[dependencies]
+thiserror.workspace = true
+
+[build-dependencies]
+cmake.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
-#include "state.hpp"
+#include "core/state.hpp"
 
-#include "domain.hpp"
-#include "metrics.hpp"
+#include "core/domain.hpp"
+#include "core/metrics.hpp"
 
 #include <algorithm>
 #include <cstddef>

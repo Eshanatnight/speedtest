@@ -1,0 +1,19 @@
+[package]
+name = "speedtest-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "GPU-accelerated desktop speed test GUI built with GPUI and speedtest-core."
+
+[[bin]]
+name = "sp-gui"
+path = "src/main.rs"
+
+[dependencies]
+speedtest-core.workspace = true
+gpui-kit.workspace = true
+async-channel.workspace = true
+
+[lints]
+workspace = true

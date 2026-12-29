@@ -1,7 +1,8 @@
 #ifndef APP_HPP
 #define APP_HPP
 
-#include "domain.hpp"
+#include "cli/cli.hpp"
+#include "core/domain.hpp"
 
 #include <string_view>
 

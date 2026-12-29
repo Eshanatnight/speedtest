@@ -1,7 +1,7 @@
 #ifndef NETWORK_HPP
 #define NETWORK_HPP
 
-#include "domain.hpp"
+#include "core/domain.hpp"
 
 #include <functional>
 #include <stop_token>
