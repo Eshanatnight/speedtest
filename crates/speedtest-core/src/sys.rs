@@ -26,6 +26,11 @@ pub const SP_EVENT_FINISHED: u8 = 5;
 pub const SP_EVENT_FAILED: u8 = 6;
 pub const SP_EVENT_CANCELLED: u8 = 7;
 
+pub const SP_RUN_COMPLETED: c_int = 0;
+pub const SP_RUN_CANCELLED: c_int = 1;
+pub const SP_RUN_ERROR: c_int = -1;
+pub const SP_RUN_BUSY: c_int = -2;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SpConfig {

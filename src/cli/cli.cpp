@@ -235,8 +235,9 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  -h, --help          Show this help\n"
                        "\n"
                        "TUI controls:\n"
-                       "  r / Enter           Rerun speed test\n"
-                       "  q / Esc / Ctrl+C    Quit\n",
+                       "  r / R / Enter       Rerun speed test\n"
+                       "  g / G / Tab         Toggle Split/Overlay throughput view\n"
+                       "  q / Q / Esc         Quit\n",
                        program_name.empty() ? "sp" : program_name, DEFAULT_ENDPOINT);
 }
 

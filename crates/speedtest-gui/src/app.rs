@@ -264,21 +264,24 @@ impl SpeedTestView {
     fn adjust_field(&mut self, field: SettingsField, delta: isize, cx: &mut Context<Self>) {
         match field {
             SettingsField::Pings => {
-                let next = (self.config.ping_count as isize + delta)
-                    .clamp(MIN_PINGS as isize, MAX_PINGS as isize)
-                    as usize;
-                self.config.ping_count = next;
+                self.config.ping_count = self
+                    .config
+                    .ping_count
+                    .saturating_add_signed(delta)
+                    .clamp(MIN_PINGS, MAX_PINGS);
             }
             SettingsField::Streams => {
-                let next = (self.config.stream_count as isize + delta)
-                    .clamp(MIN_STREAMS as isize, MAX_STREAMS as isize)
-                    as usize;
-                self.config.stream_count = next;
+                self.config.stream_count = self
+                    .config
+                    .stream_count
+                    .saturating_add_signed(delta)
+                    .clamp(MIN_STREAMS, MAX_STREAMS);
             }
             SettingsField::Duration => {
-                let cur = self.config.phase_duration.as_secs() as isize;
-                let next =
-                    (cur + delta).clamp(MIN_DURATION_S as isize, MAX_DURATION_S as isize) as u64;
+                let cur = self.config.phase_duration.as_secs();
+                let next = cur
+                    .saturating_add_signed(i64::try_from(delta).unwrap_or(0))
+                    .clamp(MIN_DURATION_S, MAX_DURATION_S);
                 self.config.phase_duration = Duration::from_secs(next);
             }
         }
@@ -369,6 +372,7 @@ impl SpeedTestView {
                 + s.download_progress * PROGRESS_DOWNLOAD_SPAN
                 + s.upload_progress * PROGRESS_UPLOAD_SPAN)
                 .clamp(0.0, 1.0),
+            _ => 0.0,
         }
     }
 
@@ -1786,6 +1790,7 @@ fn phase_rank(phase: Phase) -> i32 {
         Phase::Complete => 5,
         Phase::Failed => -1,
         Phase::Cancelled => -2,
+        _ => 0,
     }
 }
 

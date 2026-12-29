@@ -200,7 +200,14 @@ size_t sp_model_format_json(const SpModel* model, char* out_buf, size_t out_cap)
 SpRunner* sp_runner_create(void);
 void sp_runner_destroy(SpRunner* runner);
 void sp_runner_cancel(SpRunner* runner);
-/* Returns 0 on success, 1 on cancellation, -1 on error. */
+typedef enum SpRunStatus {
+    SP_RUN_COMPLETED = 0,
+    SP_RUN_CANCELLED = 1,
+    SP_RUN_ERROR = -1,
+    SP_RUN_BUSY = -2
+} SpRunStatus;
+
+/* Return value matches SpRunStatus. Concurrent calls on the same runner return SP_RUN_BUSY. */
 int sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, void* userdata);
 
 #ifdef __cplusplus
