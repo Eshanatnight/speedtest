@@ -25,6 +25,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <exception>
@@ -41,6 +42,84 @@
 namespace speedtest {
 
 static constexpr auto TICK_INTERVAL = std::chrono::milliseconds{100};
+static constexpr auto SIGNAL_POLL_INTERVAL = std::chrono::milliseconds{50};
+static constexpr int EXIT_CANCELLED = 130;
+
+static_assert(std::atomic<std::sig_atomic_t>::is_always_lock_free);
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static constinit std::atomic<std::sig_atomic_t> s_cancel_signal{0};
+
+extern "C" {
+static void handle_cancel_signal(int signal_num) noexcept {
+    s_cancel_signal.store(static_cast<std::sig_atomic_t>(signal_num), std::memory_order_relaxed);
+}
+}
+
+namespace {
+
+class SignalCancellationGuard {
+public:
+    explicit SignalCancellationGuard(std::stop_source stop_source) : m_stop_source(std::move(stop_source)) {
+        s_cancel_signal.store(0, std::memory_order_relaxed);
+#ifdef _WIN32
+        m_prev_sigint = std::signal(SIGINT, handle_cancel_signal);
+        m_prev_sigterm = std::signal(SIGTERM, handle_cancel_signal);
+#else
+        struct sigaction action{};                  // NOLINT(misc-include-cleaner)
+        action.sa_handler = handle_cancel_signal;   // NOLINT(misc-include-cleaner)
+        sigemptyset(&action.sa_mask);               // NOLINT(misc-include-cleaner)
+        sigaction(SIGINT, &action, &m_prev_sigint); // NOLINT(misc-include-cleaner)
+        sigaction(SIGTERM, &action, &m_prev_sigterm);
+#endif
+        m_watcher = std::jthread{[this](const std::stop_token& watch_stop) -> void {
+            std::unique_lock lock{m_mutex};
+            while (!watch_stop.stop_requested()) {
+                if (s_cancel_signal.load(std::memory_order_relaxed) != 0) {
+                    m_stop_source.request_stop();
+                    return;
+                }
+                m_cv.wait_for(lock, watch_stop, SIGNAL_POLL_INTERVAL,
+                              [&] -> bool { return watch_stop.stop_requested(); });
+            }
+        }};
+    }
+
+    ~SignalCancellationGuard() {
+        m_watcher.request_stop();
+        m_cv.notify_all();
+        if (m_watcher.joinable()) {
+            m_watcher.join();
+        }
+#ifdef _WIN32
+        std::signal(SIGINT, m_prev_sigint);
+        std::signal(SIGTERM, m_prev_sigterm);
+#else
+        sigaction(SIGINT, &m_prev_sigint, nullptr);
+        sigaction(SIGTERM, &m_prev_sigterm, nullptr);
+#endif
+    }
+
+    SignalCancellationGuard(const SignalCancellationGuard&) = delete;
+    auto operator=(const SignalCancellationGuard&) -> SignalCancellationGuard& = delete;
+    SignalCancellationGuard(SignalCancellationGuard&&) = delete;
+    auto operator=(SignalCancellationGuard&&) -> SignalCancellationGuard& = delete;
+
+private:
+    std::stop_source m_stop_source;
+    std::mutex m_mutex{};
+    std::condition_variable_any m_cv{};
+    std::jthread m_watcher{};
+#ifdef _WIN32
+    using SignalHandler = void (*)(int);
+    SignalHandler m_prev_sigint = SIG_DFL;
+    SignalHandler m_prev_sigterm = SIG_DFL;
+#else
+    struct sigaction m_prev_sigint{};
+    struct sigaction m_prev_sigterm{};
+#endif
+};
+
+} // namespace
 
 [[nodiscard]] static auto is_tty_stdin() noexcept -> bool {
 #ifdef _WIN32
@@ -127,6 +206,7 @@ static auto write_stderr(std::string_view data) noexcept -> void {
     };
 
     const std::stop_source stop_source{};
+    const SignalCancellationGuard signal_guard{stop_source};
     const auto result = run_speedtest(options.m_config, emit, stop_source.get_token());
 
     if (show_progress) {
@@ -134,6 +214,12 @@ static auto write_stderr(std::string_view data) noexcept -> void {
     }
 
     if (!result) {
+        if (result.error().m_kind == ErrorKind::Cancelled) {
+            if (!json_mode) {
+                write_stderr("Cancelled.\n");
+            }
+            return EXIT_CANCELLED;
+        }
         return std::unexpected(result.error());
     }
     if (json_mode) {
