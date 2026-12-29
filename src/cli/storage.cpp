@@ -45,11 +45,27 @@ struct FieldKey {
 }
 
 [[nodiscard]] static auto get_env_dir(const char* name) -> std::optional<std::filesystem::path> {
+#ifdef _WIN32
+    struct FreeDeleter {
+        auto operator()(char* ptr) const noexcept -> void {
+            std::free(ptr); // NOLINT(cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-owning-memory)
+        }
+    };
+    char* raw = nullptr;
+    std::size_t len = 0;
+    const bool failed = ::_dupenv_s(&raw, &len, name) != 0;
+    const std::unique_ptr<char, FreeDeleter> owner{raw};
+    if (failed || !owner || len <= 1UZ || *owner == '\0') {
+        return std::nullopt;
+    }
+    return std::filesystem::path{owner.get()};
+#else
     const char* raw = std::getenv(name); // NOLINT(concurrency-mt-unsafe)
     if (raw == nullptr || *raw == '\0') {
         return std::nullopt;
     }
     return std::filesystem::path{raw};
+#endif
 }
 
 [[nodiscard]] static auto extract_json_str(std::string_view line, FieldKey key) -> std::string {
