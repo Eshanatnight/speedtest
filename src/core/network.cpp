@@ -45,6 +45,7 @@ static constexpr double ADAPTIVE_CHUNK_TARGET_S = 2.5;
 static constexpr std::size_t MIN_CHUNK_BYTES = 1UZ * BYTES_PER_MIB;
 static constexpr std::size_t MAX_DOWNLOAD_CHUNK_BYTES = 256UZ * BYTES_PER_MIB;
 static constexpr std::size_t MAX_UPLOAD_CHUNK_BYTES = 64UZ * BYTES_PER_MIB;
+static constexpr double LOADED_PROBE_INTERVAL_S = 0.40;
 
 // Immutable zero-filled payload chunk reused across all upload streams.
 static const std::array<char, UPLOAD_BUFFER_BYTES> s_upload_payload{};
@@ -110,6 +111,20 @@ struct TransferDrainState {
     double m_last_total_mbps = 0.0;
     int m_still_running = 0;
     std::optional<std::string> m_first_error{};
+};
+
+struct LoadedProbeState {
+    CurlEasy m_handle;
+    std::string m_url;
+    HeaderTimingState m_timing{};
+    bool m_in_flight = false;
+    double m_next_probe_s = 0.0;
+    std::vector<double> m_rtts_ms{};
+};
+
+struct TransferResultWithLoaded {
+    TransferStats m_stats{};
+    std::optional<LatencyStats> m_loaded_latency{};
 };
 } // namespace
 
@@ -356,9 +371,39 @@ measure_latency(const SpeedTestConfig& config, Metadata& meta, const EmitFn& emi
     return compute_latency_stats(rtts_ms, config.m_ping_count);
 }
 
+static auto configure_loaded_probe(LoadedProbeState& probe, const SpeedTestConfig& config, const curl_slist* headers)
+    -> void {
+    probe.m_timing = HeaderTimingState{};
+    apply_common_easy_opts(probe.m_handle.get(), config, headers);
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_URL, probe.m_url.c_str());
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_TIMEOUT, PING_TIMEOUT_SECONDS);
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_WRITEFUNCTION, ignore_body_callback);
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_HEADERFUNCTION, header_timing_callback);
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_HEADERDATA, &probe.m_timing);
+    curl_easy_setopt(probe.m_handle.get(), CURLOPT_PRIVATE, &probe);
+}
+
+[[nodiscard]] static auto read_probe_rtt_ms(CURL* easy, const HeaderTimingState& timing) -> std::optional<double> {
+    curl_off_t pretransfer_us = 0;
+    curl_off_t starttransfer_us = 0;
+    curl_easy_getinfo(easy, CURLINFO_PRETRANSFER_TIME_T, &pretransfer_us);
+    curl_easy_getinfo(easy, CURLINFO_STARTTRANSFER_TIME_T, &starttransfer_us);
+    if (starttransfer_us < pretransfer_us || starttransfer_us <= 0) {
+        return std::nullopt;
+    }
+    double sample = static_cast<double>(starttransfer_us - pretransfer_us) / MICROSECONDS_PER_MS;
+    if (timing.m_server_duration_ms && *timing.m_server_duration_ms > 0.0 && *timing.m_server_duration_ms < sample) {
+        sample -= *timing.m_server_duration_ms;
+    }
+    return sample;
+}
+
 template <class StreamState, class ConfigureFn, class RecycleFn>
 static auto drain_completed_transfers(CURLM* multi,
                                       TransferDrainState& state,
+                                      LoadedProbeState* probe,
+                                      Phase phase,
+                                      const EmitFn& emit,
                                       const ConfigureFn& configure_handle,
                                       const RecycleFn& recycle_stream) -> void {
     const CURLMsg* msg = nullptr;
@@ -369,6 +414,18 @@ static auto drain_completed_transfers(CURLM* multi,
         }
         void* raw_ptr = nullptr;
         curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &raw_ptr);
+        if (probe != nullptr && raw_ptr == probe) {
+            curl_multi_remove_handle(multi, msg->easy_handle);
+            probe->m_in_flight = false;
+            probe->m_next_probe_s = state.m_elapsed_s + LOADED_PROBE_INTERVAL_S;
+            if (msg->data.result == CURLE_OK) {
+                if (const auto rtt = read_probe_rtt_ms(msg->easy_handle, probe->m_timing)) {
+                    probe->m_rtts_ms.push_back(*rtt);
+                    emit(LoadedLatencyMsg{.m_phase = phase, .m_rtt_ms = *rtt});
+                }
+            }
+            continue;
+        }
         auto* stream = static_cast<StreamState*>(raw_ptr);
         if (msg->data.result != CURLE_OK && !state.m_first_error) {
             state.m_first_error = curl_easy_strerror(msg->data.result);
@@ -383,6 +440,46 @@ static auto drain_completed_transfers(CURLM* multi,
     }
 }
 
+[[nodiscard]] static auto init_loaded_probe(const SpeedTestConfig& config, const curl_slist* headers)
+    -> LoadedProbeState {
+    LoadedProbeState probe{
+        .m_handle = CurlEasy{config.m_run_latency ? curl_easy_init() : nullptr},
+        .m_url = config.m_endpoint + "/__down?bytes=0",
+        .m_next_probe_s = LOADED_PROBE_INTERVAL_S,
+    };
+    if (probe.m_handle) {
+        configure_loaded_probe(probe, config, headers);
+    }
+    return probe;
+}
+
+template <class StreamState>
+static auto detach_all_handles(CURLM* multi,
+                               const std::vector<std::unique_ptr<StreamState>>& streams,
+                               LoadedProbeState& probe) noexcept -> void {
+    if (probe.m_in_flight && probe.m_handle) {
+        curl_multi_remove_handle(multi, probe.m_handle.get());
+        probe.m_in_flight = false;
+    }
+    for (const auto& stream : streams) {
+        curl_multi_remove_handle(multi, stream->m_handle.get());
+    }
+}
+
+static auto maybe_schedule_loaded_probe(CURLM* multi,
+                                        LoadedProbeState& probe,
+                                        const SpeedTestConfig& config,
+                                        const curl_slist* headers,
+                                        TransferDrainState& drain) -> void {
+    if (probe.m_handle && !probe.m_in_flight && drain.m_elapsed_s >= probe.m_next_probe_s &&
+        drain.m_elapsed_s < drain.m_target_s) {
+        configure_loaded_probe(probe, config, headers);
+        curl_multi_add_handle(multi, probe.m_handle.get());
+        probe.m_in_flight = true;
+        drain.m_still_running = 1;
+    }
+}
+
 template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, class BytesFn, class MakeMsgFn>
 [[nodiscard]] static auto run_multi_transfer(const SpeedTestConfig& config,
                                              Phase phase,
@@ -393,7 +490,7 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
                                              const ConfigureFn& configure_handle,
                                              const RecycleFn& recycle_stream,
                                              const BytesFn& bytes_of,
-                                             const MakeMsgFn& make_msg) -> Result<TransferStats> {
+                                             const MakeMsgFn& make_msg) -> Result<TransferResultWithLoaded> {
     emit(PhaseChangedMsg{.m_phase = phase});
 
     const CurlMulti multi{curl_multi_init()};
@@ -427,11 +524,9 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
         return sum;
     };
 
-    const auto remove_all = [&multi, &streams] noexcept -> void {
-        for (const auto& stream : streams) {
-            curl_multi_remove_handle(multi.get(), stream->m_handle.get());
-        }
-    };
+    const CurlSlist probe_headers = append_custom_headers({}, config.m_headers);
+    LoadedProbeState probe = init_loaded_probe(config, probe_headers.get());
+    LoadedProbeState* probe_ptr = probe.m_handle ? &probe : nullptr;
 
     const auto target_s = static_cast<double>(config.m_phase_duration.count());
     const auto start = Clock::now();
@@ -443,7 +538,7 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
 
     while (true) {
         if (stop_token.stop_requested()) {
-            remove_all();
+            detach_all_handles(multi.get(), streams, probe);
             return std::unexpected(AppError{.m_kind = ErrorKind::Cancelled, .m_message = "Cancelled"});
         }
 
@@ -456,8 +551,9 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
         const auto now = Clock::now();
         drain.m_elapsed_s = std::chrono::duration<double>(now - start).count();
 
-        drain_completed_transfers<StreamState, ConfigureFn, RecycleFn>(multi.get(), drain, configure_handle,
-                                                                       recycle_stream);
+        drain_completed_transfers<StreamState, ConfigureFn, RecycleFn>(multi.get(), drain, probe_ptr, phase, emit,
+                                                                       configure_handle, recycle_stream);
+        maybe_schedule_loaded_probe(multi.get(), probe, config, probe_headers.get(), drain);
 
         const double delta_t = std::chrono::duration<double>(now - last_sample_time).count();
         if (delta_t >= SAMPLE_INTERVAL_S || drain.m_elapsed_s >= target_s) {
@@ -481,7 +577,7 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
         curl_multi_poll(multi.get(), nullptr, 0, MULTI_POLL_TIMEOUT_MS, nullptr);
     }
 
-    remove_all();
+    detach_all_handles(multi.get(), streams, probe);
 
     const std::uint64_t final_bytes = total_bytes_fn();
     const double final_elapsed_s = std::chrono::duration<double>(Clock::now() - start).count();
@@ -491,7 +587,10 @@ template <class StreamState, class InitFn, class ConfigureFn, class RecycleFn, c
             .m_message = std::format("{} test failed: {}", label, *drain.m_first_error),
         });
     }
-    return compute_transfer_stats(samples, final_bytes, final_elapsed_s);
+    return TransferResultWithLoaded{
+        .m_stats = compute_transfer_stats(samples, final_bytes, final_elapsed_s),
+        .m_loaded_latency = compute_latency_stats(probe.m_rtts_ms, probe.m_rtts_ms.size()),
+    };
 }
 
 static auto configure_download_handle(DownloadStreamState& stream,
@@ -509,7 +608,7 @@ static auto configure_download_handle(DownloadStreamState& stream,
 
 [[nodiscard]] static auto measure_download(const SpeedTestConfig& config,
                                            const EmitFn& emit,
-                                           const std::stop_token& stop_token) -> Result<TransferStats> {
+                                           const std::stop_token& stop_token) -> Result<TransferResultWithLoaded> {
     const CurlSlist headers = append_custom_headers({}, config.m_headers);
     return run_multi_transfer<DownloadStreamState>(
         config, Phase::Download, "Download", emit, stop_token,
@@ -555,7 +654,7 @@ static auto configure_upload_handle(UploadStreamState& stream, const SpeedTestCo
 
 [[nodiscard]] static auto measure_upload(const SpeedTestConfig& config,
                                          const EmitFn& emit,
-                                         const std::stop_token& stop_token) -> Result<TransferStats> {
+                                         const std::stop_token& stop_token) -> Result<TransferResultWithLoaded> {
     CurlSlist headers{curl_slist_append(nullptr, "Content-Type: application/octet-stream")};
     headers.reset(curl_slist_append(headers.release(), "Expect:"));
     headers = append_custom_headers(std::move(headers), config.m_headers);
@@ -613,26 +712,32 @@ auto run_speedtest(const SpeedTestConfig& config, const EmitFn& emit, const std:
     }
 
     std::optional<TransferStats> download{};
+    std::optional<LatencyStats> dl_loaded{};
     if (config.m_run_download) {
         const auto dl_res = measure_download(config, emit, stop_token);
         if (!dl_res) {
             return std::unexpected(dl_res.error());
         }
-        download = *dl_res;
+        download = dl_res->m_stats;
+        dl_loaded = dl_res->m_loaded_latency;
     }
 
     std::optional<TransferStats> upload{};
+    std::optional<LatencyStats> ul_loaded{};
     if (config.m_run_upload) {
         const auto ul_res = measure_upload(config, emit, stop_token);
         if (!ul_res) {
             return std::unexpected(ul_res.error());
         }
-        upload = *ul_res;
+        upload = ul_res->m_stats;
+        ul_loaded = ul_res->m_loaded_latency;
     }
 
     TestResult result{
         .m_metadata = meta,
         .m_latency = latency,
+        .m_download_loaded_latency = dl_loaded,
+        .m_upload_loaded_latency = ul_loaded,
         .m_download = download,
         .m_upload = upload,
         .m_endpoint = config.m_endpoint,

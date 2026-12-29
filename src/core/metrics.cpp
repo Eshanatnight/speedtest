@@ -227,6 +227,12 @@ static constexpr int GRADE_A_MIN = 80;
 static constexpr int GRADE_B_MIN = 68;
 static constexpr int GRADE_C_MIN = 50;
 
+static constexpr double BLOAT_A_PLUS_MS = 5.0;
+static constexpr double BLOAT_A_MS = 30.0;
+static constexpr double BLOAT_B_MS = 60.0;
+static constexpr double BLOAT_C_MS = 200.0;
+static constexpr double BLOAT_D_MS = 400.0;
+
 [[nodiscard]] static auto score_latency(double avg_ms) noexcept -> int {
     if (avg_ms <= LAT_GREAT_MS) {
         return LAT_SCORE_GREAT;
@@ -404,6 +410,39 @@ auto compute_quality_rating(const std::optional<LatencyStats>& latency,
     return QualityRating{.m_grade = "D", .m_label = "Poor"};
 }
 
+auto compute_bufferbloat_rating(const std::optional<LatencyStats>& unloaded,
+                                const std::optional<LatencyStats>& download_loaded,
+                                const std::optional<LatencyStats>& upload_loaded) noexcept
+    -> std::optional<BufferbloatRating> {
+    if (!unloaded || (!download_loaded && !upload_loaded)) {
+        return std::nullopt;
+    }
+    double max_loaded = unloaded->m_avg_ms;
+    if (download_loaded) {
+        max_loaded = std::max(max_loaded, download_loaded->m_avg_ms);
+    }
+    if (upload_loaded) {
+        max_loaded = std::max(max_loaded, upload_loaded->m_avg_ms);
+    }
+    const double delta = std::max(0.0, max_loaded - unloaded->m_avg_ms);
+    if (delta <= BLOAT_A_PLUS_MS) {
+        return BufferbloatRating{.m_grade = "A+", .m_label = "No bloat", .m_delta_ms = delta};
+    }
+    if (delta <= BLOAT_A_MS) {
+        return BufferbloatRating{.m_grade = "A", .m_label = "Minimal bloat", .m_delta_ms = delta};
+    }
+    if (delta <= BLOAT_B_MS) {
+        return BufferbloatRating{.m_grade = "B", .m_label = "Mild bloat", .m_delta_ms = delta};
+    }
+    if (delta <= BLOAT_C_MS) {
+        return BufferbloatRating{.m_grade = "C", .m_label = "Moderate bloat", .m_delta_ms = delta};
+    }
+    if (delta <= BLOAT_D_MS) {
+        return BufferbloatRating{.m_grade = "D", .m_label = "Heavy bloat", .m_delta_ms = delta};
+    }
+    return BufferbloatRating{.m_grade = "F", .m_label = "Severe bloat", .m_delta_ms = delta};
+}
+
 auto format_axis_speed(double mbps) -> std::string {
     if (!std::isfinite(mbps) || mbps <= 0.0) {
         return "0";
@@ -494,14 +533,25 @@ auto json_escape(std::string_view input) -> std::string {
 }
 
 auto format_json_result(const TestResult& result) -> std::string {
-    const auto latency_json =
-        result.m_latency
+    const auto format_lat_opt = [](const std::optional<LatencyStats>& opt) -> std::string {
+        return opt
             .transform([](const LatencyStats& lat) -> std::string {
                 return std::format(
                     "{{\"min_ms\":{:.2f},\"avg_ms\":{:.2f},\"median_ms\":{:.2f},\"p95_ms\":{:.2f},"
                     "\"max_ms\":{:.2f},\"jitter_ms\":{:.2f},\"sent\":{},\"received\":{},\"packet_loss_pct\":{:.2f}}}",
                     lat.m_min_ms, lat.m_avg_ms, lat.m_median_ms, lat.m_p95_ms, lat.m_max_ms, lat.m_jitter_ms,
                     lat.m_sent, lat.m_received, lat.m_packet_loss_pct);
+            })
+            .value_or("null");
+    };
+    const auto latency_json = format_lat_opt(result.m_latency);
+    const auto dl_loaded_json = format_lat_opt(result.m_download_loaded_latency);
+    const auto ul_loaded_json = format_lat_opt(result.m_upload_loaded_latency);
+    const auto bloat_json =
+        compute_bufferbloat_rating(result.m_latency, result.m_download_loaded_latency, result.m_upload_loaded_latency)
+            .transform([](const BufferbloatRating& bloat) -> std::string {
+                return std::format(R"({{"grade":"{}","label":"{}","delta_ms":{:.2f}}})", json_escape(bloat.m_grade),
+                                   json_escape(bloat.m_label), bloat.m_delta_ms);
             })
             .value_or("null");
 
@@ -532,6 +582,9 @@ auto format_json_result(const TestResult& result) -> std::string {
                        "    \"tls_handshake_ms\": {:.2f}\n"
                        "  }},\n"
                        "  \"latency\": {},\n"
+                       "  \"download_loaded_latency\": {},\n"
+                       "  \"upload_loaded_latency\": {},\n"
+                       "  \"bufferbloat\": {},\n"
                        "  \"download\": {},\n"
                        "  \"upload\": {}\n"
                        "}}\n",
@@ -541,8 +594,8 @@ auto format_json_result(const TestResult& result) -> std::string {
                        json_escape(result.m_metadata.m_country), json_escape(result.m_metadata.m_colo),
                        json_escape(result.m_metadata.m_server_ip), json_escape(result.m_metadata.m_http_version),
                        result.m_metadata.m_dns_ms, result.m_metadata.m_tcp_connect_ms,
-                       result.m_metadata.m_tls_handshake_ms, latency_json, transfer_json(result.m_download),
-                       transfer_json(result.m_upload));
+                       result.m_metadata.m_tls_handshake_ms, latency_json, dl_loaded_json, ul_loaded_json, bloat_json,
+                       transfer_json(result.m_download), transfer_json(result.m_upload));
 }
 
 } // namespace speedtest

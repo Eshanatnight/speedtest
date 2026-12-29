@@ -119,6 +119,8 @@ struct TransferStats {
 struct TestResult {
     Metadata m_metadata{};
     std::optional<LatencyStats> m_latency{};
+    std::optional<LatencyStats> m_download_loaded_latency{};
+    std::optional<LatencyStats> m_upload_loaded_latency{};
     std::optional<TransferStats> m_download{};
     std::optional<TransferStats> m_upload{};
     std::string m_endpoint;
@@ -148,6 +150,11 @@ struct PingSampledMsg {
     std::optional<double> m_rtt_ms{};
     std::size_t m_sequence = 0;
     std::size_t m_total = 0;
+};
+
+struct LoadedLatencyMsg {
+    Phase m_phase = Phase::Download;
+    double m_rtt_ms = 0.0;
 };
 
 struct DownloadProgressedMsg {
@@ -192,6 +199,7 @@ struct QuitRequestedMsg {};
 using Msg = std::variant<PhaseChangedMsg,
                          MetadataReceivedMsg,
                          PingSampledMsg,
+                         LoadedLatencyMsg,
                          DownloadProgressedMsg,
                          UploadProgressedMsg,
                          TestFinishedMsg,
@@ -220,6 +228,10 @@ struct Model {
     std::size_t m_pings_total = 0;
     std::vector<double> m_ping_samples_ms{};
     std::optional<LatencyStats> m_latency{};
+    std::vector<double> m_dl_loaded_rtts_ms{};
+    std::optional<LatencyStats> m_dl_loaded_latency{};
+    std::vector<double> m_ul_loaded_rtts_ms{};
+    std::optional<LatencyStats> m_ul_loaded_latency{};
 
     double m_download_progress = 0.0;
     double m_download_current_mbps = 0.0;

@@ -25,6 +25,7 @@ pub const SP_EVENT_UPLOAD_PROGRESSED: u8 = 4;
 pub const SP_EVENT_FINISHED: u8 = 5;
 pub const SP_EVENT_FAILED: u8 = 6;
 pub const SP_EVENT_CANCELLED: u8 = 7;
+pub const SP_EVENT_LOADED_LATENCY: u8 = 8;
 
 pub const SP_RUN_COMPLETED: c_int = 0;
 pub const SP_RUN_CANCELLED: c_int = 1;
@@ -139,6 +140,26 @@ impl Default for SpQualityRating {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
+pub struct SpBufferbloatRating {
+    pub grade: *const c_char,
+    pub label: *const c_char,
+    pub delta_ms: c_double,
+    pub valid: u8,
+}
+
+impl Default for SpBufferbloatRating {
+    fn default() -> Self {
+        Self {
+            grade: std::ptr::null(),
+            label: std::ptr::null(),
+            delta_ms: 0.0,
+            valid: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
 pub struct SpEvent {
     pub kind: u8,
     pub phase: u8,
@@ -176,11 +197,12 @@ impl Default for SpEvent {
 pub struct SpSnapshot {
     pub phase: u8,
     pub has_latency: u8,
+    pub has_dl_loaded_latency: u8,
+    pub has_ul_loaded_latency: u8,
     pub has_download: u8,
     pub has_upload: u8,
     pub has_error: u8,
     pub error_kind: u8,
-    pub _pad: [u8; 2],
     pub run_id: usize,
     pub stream_count: usize,
     pub phase_duration_s: u64,
@@ -191,6 +213,8 @@ pub struct SpSnapshot {
     pub ping_samples_ms: *const c_double,
     pub ping_samples_len: usize,
     pub latency: SpLatencyStats,
+    pub dl_loaded_latency: SpLatencyStats,
+    pub ul_loaded_latency: SpLatencyStats,
     pub download_progress: c_double,
     pub download_current_mbps: c_double,
     pub download_bytes: u64,
@@ -213,11 +237,12 @@ impl Default for SpSnapshot {
         Self {
             phase: SP_PHASE_IDLE,
             has_latency: 0,
+            has_dl_loaded_latency: 0,
+            has_ul_loaded_latency: 0,
             has_download: 0,
             has_upload: 0,
             has_error: 0,
             error_kind: SP_ERROR_INTERNAL,
-            _pad: [0; 2],
             run_id: 0,
             stream_count: 0,
             phase_duration_s: 0,
@@ -228,6 +253,8 @@ impl Default for SpSnapshot {
             ping_samples_ms: std::ptr::null(),
             ping_samples_len: 0,
             latency: SpLatencyStats::default(),
+            dl_loaded_latency: SpLatencyStats::default(),
+            ul_loaded_latency: SpLatencyStats::default(),
             download_progress: 0.0,
             download_current_mbps: 0.0,
             download_bytes: 0,
@@ -292,6 +319,13 @@ unsafe extern "C" {
         download: *const SpTransferStats,
         upload: *const SpTransferStats,
         out_rating: *mut SpQualityRating,
+    ) -> c_int;
+
+    pub fn sp_compute_bufferbloat_rating(
+        unloaded: *const SpLatencyStats,
+        download_loaded: *const SpLatencyStats,
+        upload_loaded: *const SpLatencyStats,
+        out_rating: *mut SpBufferbloatRating,
     ) -> c_int;
 
     pub fn sp_compute_histogram(

@@ -407,6 +407,22 @@ auto format_cli_summary(const TestResult& result, bool use_color) -> std::string
         out += std::format("  {}Upload   :{} N/A\n", dim, reset);
     }
 
+    if (const auto bloat = compute_bufferbloat_rating(result.m_latency, result.m_download_loaded_latency,
+                                                      result.m_upload_loaded_latency)) {
+        const std::string dl_lat = result.m_download_loaded_latency
+                                       .transform([](const LatencyStats& lat) -> std::string {
+                                           return std::format("DL {:.1f}ms", lat.m_avg_ms);
+                                       })
+                                       .value_or("DL —");
+        const std::string ul_lat = result.m_upload_loaded_latency
+                                       .transform([](const LatencyStats& lat) -> std::string {
+                                           return std::format("UL {:.1f}ms", lat.m_avg_ms);
+                                       })
+                                       .value_or("UL —");
+        out += std::format("  {}Bloat    :{} {} ({})  {}[{} | {} | +{:.1f}ms]{}\n", dim, reset, bloat->m_grade,
+                           bloat->m_label, dim, dl_lat, ul_lat, bloat->m_delta_ms, reset);
+    }
+
     return out;
 }
 

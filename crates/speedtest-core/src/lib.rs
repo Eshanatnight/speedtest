@@ -17,12 +17,12 @@ use std::time::Duration;
 use sys::{
     SP_ERROR_CANCELLED, SP_ERROR_INTERNAL, SP_ERROR_INVALID_ARGUMENT, SP_ERROR_NETWORK,
     SP_ERROR_TERMINAL, SP_EVENT_CANCELLED, SP_EVENT_DOWNLOAD_PROGRESSED, SP_EVENT_FAILED,
-    SP_EVENT_FINISHED, SP_EVENT_METADATA_RECEIVED, SP_EVENT_PHASE_CHANGED, SP_EVENT_PING_SAMPLED,
-    SP_EVENT_UPLOAD_PROGRESSED, SP_IP_AUTO, SP_IP_V4, SP_IP_V6, SP_PHASE_CANCELLED,
-    SP_PHASE_COMPLETE, SP_PHASE_DOWNLOAD, SP_PHASE_FAILED, SP_PHASE_IDLE, SP_PHASE_METADATA,
-    SP_PHASE_PING, SP_PHASE_UPLOAD, SP_RUN_BUSY, SP_RUN_CANCELLED, SP_RUN_COMPLETED, SP_RUN_ERROR,
-    SpConfig, SpEvent, SpLatencyStats, SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot,
-    SpTransferSample, SpTransferStats,
+    SP_EVENT_FINISHED, SP_EVENT_LOADED_LATENCY, SP_EVENT_METADATA_RECEIVED, SP_EVENT_PHASE_CHANGED,
+    SP_EVENT_PING_SAMPLED, SP_EVENT_UPLOAD_PROGRESSED, SP_IP_AUTO, SP_IP_V4, SP_IP_V6,
+    SP_PHASE_CANCELLED, SP_PHASE_COMPLETE, SP_PHASE_DOWNLOAD, SP_PHASE_FAILED, SP_PHASE_IDLE,
+    SP_PHASE_METADATA, SP_PHASE_PING, SP_PHASE_UPLOAD, SP_RUN_BUSY, SP_RUN_CANCELLED,
+    SP_RUN_COMPLETED, SP_RUN_ERROR, SpBufferbloatRating, SpConfig, SpEvent, SpLatencyStats,
+    SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot, SpTransferSample, SpTransferStats,
 };
 
 const FORMAT_BUF_CAP: usize = 256;
@@ -472,6 +472,14 @@ pub struct QualityRating {
     pub label: &'static str,
 }
 
+/// Bufferbloat grade computed from unloaded vs. loaded latency.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BufferbloatRating {
+    pub grade: &'static str,
+    pub label: &'static str,
+    pub delta_ms: f64,
+}
+
 /// Owned event emitted during a speed test run.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -482,6 +490,10 @@ pub enum Event {
         rtt_ms: Option<f64>,
         sequence: usize,
         total: usize,
+    },
+    LoadedLatency {
+        phase: Phase,
+        rtt_ms: f64,
     },
     DownloadProgressed {
         sample: TransferSample,
@@ -507,6 +519,10 @@ impl Event {
                 rtt_ms: (raw.has_rtt != 0).then_some(raw.rtt_ms),
                 sequence: raw.ping_seq,
                 total: raw.ping_total,
+            }),
+            SP_EVENT_LOADED_LATENCY => Some(Self::LoadedLatency {
+                phase: Phase::from_raw(raw.phase),
+                rtt_ms: raw.rtt_ms,
             }),
             SP_EVENT_DOWNLOAD_PROGRESSED => Some(Self::DownloadProgressed {
                 sample: raw.sample.into(),
@@ -545,6 +561,8 @@ pub struct ModelSnapshot {
     pub pings_total: usize,
     pub ping_samples_ms: Vec<f64>,
     pub latency: Option<LatencyStats>,
+    pub download_loaded_latency: Option<LatencyStats>,
+    pub upload_loaded_latency: Option<LatencyStats>,
     pub download_progress: f64,
     pub download_current_mbps: f64,
     pub download_bytes: u64,
@@ -632,6 +650,16 @@ impl Model {
                 };
                 self.apply_raw(&raw);
             }
+            Event::LoadedLatency { phase, rtt_ms } => {
+                let raw = SpEvent {
+                    kind: SP_EVENT_LOADED_LATENCY,
+                    phase: phase.to_raw(),
+                    has_rtt: 1,
+                    rtt_ms: *rtt_ms,
+                    ..SpEvent::default()
+                };
+                self.apply_raw(&raw);
+            }
             Event::DownloadProgressed { sample, progress } => {
                 let raw = SpEvent {
                     kind: SP_EVENT_DOWNLOAD_PROGRESSED,
@@ -714,6 +742,10 @@ impl Model {
                 pings_total: raw.pings_total,
                 ping_samples_ms,
                 latency: (raw.has_latency != 0).then_some(raw.latency.into()),
+                download_loaded_latency: (raw.has_dl_loaded_latency != 0)
+                    .then_some(raw.dl_loaded_latency.into()),
+                upload_loaded_latency: (raw.has_ul_loaded_latency != 0)
+                    .then_some(raw.ul_loaded_latency.into()),
                 download_progress: raw.download_progress,
                 download_current_mbps: raw.download_current_mbps,
                 download_bytes: raw.download_bytes,
@@ -1003,6 +1035,40 @@ pub fn compute_quality_rating(
             Some(QualityRating {
                 grade: cstr_static(out.grade),
                 label: cstr_static(out.label),
+            })
+        }
+    } else {
+        None
+    }
+}
+
+/// Computes a bufferbloat grade (`A+` through `F`) from unloaded vs. loaded latency stats.
+#[must_use]
+pub fn compute_bufferbloat_rating(
+    unloaded: Option<&LatencyStats>,
+    download_loaded: Option<&LatencyStats>,
+    upload_loaded: Option<&LatencyStats>,
+) -> Option<BufferbloatRating> {
+    let c_base = unloaded.copied().map(SpLatencyStats::from);
+    let c_dl = download_loaded.copied().map(SpLatencyStats::from);
+    let c_ul = upload_loaded.copied().map(SpLatencyStats::from);
+    let mut out = SpBufferbloatRating::default();
+    // SAFETY: all non-null pointers refer to valid stack structs for the call.
+    let ok = unsafe {
+        sys::sp_compute_bufferbloat_rating(
+            c_base.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            c_dl.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            c_ul.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            &raw mut out,
+        )
+    };
+    if ok != 0 && out.valid != 0 {
+        // SAFETY: `grade` and `label` point to static UTF-8 string literals in C++.
+        unsafe {
+            Some(BufferbloatRating {
+                grade: cstr_static(out.grade),
+                label: cstr_static(out.label),
+                delta_ms: out.delta_ms,
             })
         }
     } else {

@@ -69,6 +69,20 @@ auto update(Model state, const Msg& msg) -> Model {
                 state.m_latency = compute_latency_stats(state.m_ping_samples_ms, state.m_pings_sent);
                 return std::move(state);
             },
+            [&](const LoadedLatencyMsg& payload) -> Model {
+                if (payload.m_phase == Phase::Download) {
+                    state.m_dl_loaded_rtts_ms =
+                        append_bounded(std::move(state.m_dl_loaded_rtts_ms), payload.m_rtt_ms, MAX_HISTORY_SAMPLES);
+                    state.m_dl_loaded_latency =
+                        compute_latency_stats(state.m_dl_loaded_rtts_ms, state.m_dl_loaded_rtts_ms.size());
+                } else if (payload.m_phase == Phase::Upload) {
+                    state.m_ul_loaded_rtts_ms =
+                        append_bounded(std::move(state.m_ul_loaded_rtts_ms), payload.m_rtt_ms, MAX_HISTORY_SAMPLES);
+                    state.m_ul_loaded_latency =
+                        compute_latency_stats(state.m_ul_loaded_rtts_ms, state.m_ul_loaded_rtts_ms.size());
+                }
+                return std::move(state);
+            },
             [&](const DownloadProgressedMsg& payload) -> Model {
                 state.m_phase = Phase::Download;
                 state.m_download_progress = std::clamp(payload.m_progress, 0.0, 1.0);
@@ -98,6 +112,12 @@ auto update(Model state, const Msg& msg) -> Model {
                 state.m_metadata = payload.m_result.m_metadata;
                 if (payload.m_result.m_latency) {
                     state.m_latency = payload.m_result.m_latency;
+                }
+                if (payload.m_result.m_download_loaded_latency) {
+                    state.m_dl_loaded_latency = payload.m_result.m_download_loaded_latency;
+                }
+                if (payload.m_result.m_upload_loaded_latency) {
+                    state.m_ul_loaded_latency = payload.m_result.m_upload_loaded_latency;
                 }
                 if (payload.m_result.m_download) {
                     state.m_download = payload.m_result.m_download;
@@ -150,6 +170,8 @@ auto to_test_result(const Model& state) -> TestResult {
     return TestResult{
         .m_metadata = state.m_metadata,
         .m_latency = state.m_latency,
+        .m_download_loaded_latency = state.m_dl_loaded_latency,
+        .m_upload_loaded_latency = state.m_ul_loaded_latency,
         .m_download = state.m_download,
         .m_upload = state.m_upload,
         .m_endpoint = state.m_config.m_endpoint,
