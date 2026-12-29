@@ -30,7 +30,8 @@ fn main() {
         .define("SPEEDTEST_WERROR", "ON")
         .build_target("speedtest_ffi");
 
-    if env::var_os("CMAKE_CXX_COMPILER").is_none()
+    if env::var_os("CXX").is_none()
+        && env::var_os("CMAKE_CXX_COMPILER").is_none()
         && let Some((cc, cxx)) = detect_llvm_toolchain()
     {
         cfg.define("CMAKE_C_COMPILER", cc);
@@ -84,7 +85,7 @@ fn main() {
             link_openssl(&build_dir);
         }
         "linux" => {
-            println!("cargo:rustc-link-lib=dylib=stdc++");
+            link_linux_cxx_runtime(&build_dir);
             println!("cargo:rustc-link-lib=dylib=z");
             println!("cargo:rustc-link-lib=dylib=pthread");
             println!("cargo:rustc-link-lib=dylib=dl");
@@ -139,6 +140,53 @@ fn detect_llvm_toolchain() -> Option<(PathBuf, PathBuf)> {
     let cxx = llvm_bin.join("clang++");
     if cc.is_file() && cxx.is_file() {
         return Some((cc, cxx));
+    }
+    None
+}
+
+fn link_linux_cxx_runtime(build_dir: &Path) {
+    if uses_libcxx(build_dir) {
+        if let Some(lib_dir) = find_cxx_runtime_dir("libc++.so") {
+            println!("cargo:rustc-link-search=native={}", lib_dir.display());
+        }
+        println!("cargo:rustc-link-lib=dylib=c++");
+    } else {
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+    }
+}
+
+fn uses_libcxx(build_dir: &Path) -> bool {
+    if let Ok(cache) = std::fs::read_to_string(build_dir.join("CMakeCache.txt")) {
+        for line in cache.lines() {
+            if let Some(flags) = line.strip_prefix("CMAKE_CXX_FLAGS:STRING=") {
+                return flags
+                    .split_whitespace()
+                    .any(|flag| flag == "-stdlib=libc++");
+            }
+        }
+    }
+    env::var("CXXFLAGS").is_ok_and(|flags| {
+        flags
+            .split_whitespace()
+            .any(|flag| flag == "-stdlib=libc++")
+    })
+}
+
+fn find_cxx_runtime_dir(lib_name: &str) -> Option<PathBuf> {
+    let cxx = env::var_os("CXX")
+        .or_else(|| env::var_os("CMAKE_CXX_COMPILER"))
+        .unwrap_or_else(|| "clang++".into());
+    let output = Command::new(cxx)
+        .args(["-stdlib=libc++", &format!("-print-file-name={lib_name}")])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path_str = String::from_utf8_lossy(&output.stdout);
+    let path = Path::new(path_str.trim());
+    if path.is_absolute() && path.exists() {
+        return path.parent().map(Path::to_path_buf);
     }
     None
 }
