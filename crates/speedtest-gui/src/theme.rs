@@ -90,6 +90,55 @@ impl Palette {
         }
     }
 
+    /// Returns a high-contrast light dashboard palette.
+    pub fn light() -> Self {
+        let dl_start: Hsla = rgb(0x059669).into();
+        let dl_mid: Hsla = rgb(0x0D9488).into();
+        let dl_end: Hsla = rgb(0x0284C7).into();
+
+        let ul_start: Hsla = rgb(0x4F46E5).into();
+        let ul_mid: Hsla = rgb(0x9333EA).into();
+        let ul_end: Hsla = rgb(0xDB2777).into();
+
+        Self {
+            bg: rgb(0xF8FAFC).into(),
+            surface: rgb(0xFFFFFF).into(),
+            surface_elevated: rgb(0xF1F5F9).into(),
+            border: rgb(0xCBD5E1).into(),
+            border_subtle: rgb(0xE2E8F0).into(),
+            grid: rgb(0x94A3B8).alpha(0.35).into(),
+            track: rgb(0xE2E8F0).into(),
+            text: rgb(0x0F172A).into(),
+            text_muted: rgb(0x475569).into(),
+            text_dim: rgb(0x64748B).into(),
+            avg_line: rgb(0x334155).alpha(0.70).into(),
+            peak_dot: rgb(0xCA8A04).into(),
+            ok: rgb(0x059669).into(),
+            warn: rgb(0xD97706).into(),
+            bad: rgb(0xDC2626).into(),
+            ping_fast: rgb(0x059669).into(),
+            ping_mid: rgb(0xD97706).into(),
+            ping_high: rgb(0xE11D48).into(),
+            ping_line: rgb(0xB45309).into(),
+            download: SeriesPalette {
+                start: dl_start,
+                mid: dl_mid,
+                end: dl_end,
+                fill_top: dl_mid.alpha(0.22),
+                fill_bottom: dl_start.alpha(0.02),
+                border_active: dl_mid.alpha(0.68),
+            },
+            upload: SeriesPalette {
+                start: ul_start,
+                mid: ul_mid,
+                end: ul_end,
+                fill_top: ul_mid.alpha(0.22),
+                fill_bottom: ul_start.alpha(0.02),
+                border_active: ul_mid.alpha(0.68),
+            },
+        }
+    }
+
     pub fn phase_color(&self, phase: Phase) -> Hsla {
         match phase {
             Phase::Complete => self.ok,
