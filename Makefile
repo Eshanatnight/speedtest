@@ -63,8 +63,8 @@ test-rust: cpp ## Run Rust unit tests
 
 lint: lint-cpp lint-rust ## Run clang-tidy and cargo clippy
 
-lint-cpp: cpp ## Run clang-tidy on C++ core and CLI sources
-	$(CLANG_TIDY) -p build/release src/core/*.cpp src/cli/*.cpp
+lint-cpp: cpp ## Run clang-tidy on C++ core, CLI, and FFI sources
+	$(CLANG_TIDY) -p build/release src/core/*.cpp src/cli/*.cpp src/ffi/*.cpp
 
 lint-rust: cpp ## Run cargo clippy with warnings as errors
 	$(CARGO) clippy --all-targets $(CARGO_FLAGS) -- -D warnings
