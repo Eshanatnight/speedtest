@@ -307,6 +307,16 @@ pub enum IpVersion {
     V6,
 }
 
+/// Server endpoint protocol adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BackendKind {
+    #[default]
+    Cloudflare,
+    LibreSpeed,
+    Generic,
+}
+
 /// Builder for constructing validated [`crate::Config`] values.
 #[derive(Debug, Clone)]
 pub struct ConfigBuilder {
@@ -316,6 +326,7 @@ pub struct ConfigBuilder {
     phase_duration_s: u64,
     connect_timeout: Duration,
     ip_version: IpVersion,
+    backend: BackendKind,
     run_latency: bool,
     run_download: bool,
     run_upload: bool,
@@ -333,6 +344,7 @@ impl Default for ConfigBuilder {
             phase_duration_s: DEFAULT_DURATION_S,
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_S),
             ip_version: IpVersion::Auto,
+            backend: BackendKind::Cloudflare,
             run_latency: true,
             run_download: true,
             run_upload: true,
@@ -383,6 +395,12 @@ impl ConfigBuilder {
     /// Selects the IP address family (`Auto`, `V4`, or `V6`).
     pub fn ip_version(&mut self, version: IpVersion) -> &mut Self {
         self.ip_version = version;
+        self
+    }
+
+    /// Selects the server endpoint backend adapter.
+    pub fn backend(&mut self, backend: BackendKind) -> &mut Self {
+        self.backend = backend;
         self
     }
 
@@ -450,6 +468,7 @@ impl ConfigBuilder {
             phase_duration: phase_duration.as_duration(),
             connect_timeout: self.connect_timeout,
             ip_version: self.ip_version,
+            backend: self.backend,
             run_latency: self.run_latency,
             run_download: self.run_download,
             run_upload: self.run_upload,

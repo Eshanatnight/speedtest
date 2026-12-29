@@ -53,6 +53,12 @@ enum class IpVersion : std::uint8_t {
     V6,
 };
 
+enum class BackendKind : std::uint8_t {
+    Cloudflare,
+    LibreSpeed,
+    Generic,
+};
+
 struct SpeedTestConfig {
     std::string m_endpoint{DEFAULT_ENDPOINT};
     std::size_t m_ping_count = DEFAULT_PING_COUNT;
@@ -62,6 +68,7 @@ struct SpeedTestConfig {
     std::size_t m_download_chunk_bytes = DEFAULT_DOWNLOAD_CHUNK_MIB * BYTES_PER_MIB;
     std::size_t m_connect_timeout_s = DEFAULT_CONNECT_TIMEOUT_SECONDS;
     IpVersion m_ip_version = IpVersion::Auto;
+    BackendKind m_backend = BackendKind::Cloudflare;
     bool m_run_latency = true;
     bool m_run_download = true;
     bool m_run_upload = true;

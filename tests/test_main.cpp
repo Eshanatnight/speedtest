@@ -539,3 +539,31 @@ TEST_CASE("config INI and JSONL history helpers round-trip cleanly", "[storage]"
     const auto delta = format_history_delta(res, parsed[0]);
     CHECK(delta.contains("+0.00 Mbps"));
 }
+
+TEST_CASE("backend adapters build protocol-specific endpoint URLs", "[parse]") {
+    SpeedTestConfig cf{};
+    CHECK(backend_ping_url(cf) == "https://speed.cloudflare.com/__down?bytes=0");
+    CHECK(backend_download_url(cf, StreamRequest{.m_stream_index = 2, .m_chunk_bytes = 1024}) ==
+          "https://t2.speed.cloudflare.com/__down?bytes=1024");
+    CHECK(backend_upload_url(cf, StreamRequest{.m_stream_index = 1, .m_chunk_bytes = 2048}) ==
+          "https://t1.speed.cloudflare.com/__up?bytes=2048");
+
+    SpeedTestConfig ls{.m_endpoint = "https://librespeed.example", .m_backend = BackendKind::LibreSpeed};
+    CHECK(backend_ping_url(ls) == "https://librespeed.example/backend/empty.php");
+    CHECK(backend_download_url(ls, StreamRequest{.m_stream_index = 0, .m_chunk_bytes = 4 * BYTES_PER_MIB}) ==
+          "https://librespeed.example/backend/garbage.php?ckSize=4");
+    CHECK(backend_upload_url(ls, StreamRequest{.m_stream_index = 0, .m_chunk_bytes = 4 * BYTES_PER_MIB}) ==
+          "https://librespeed.example/backend/empty.php");
+
+    SpeedTestConfig gen{.m_endpoint = "http://lan.local:8080", .m_backend = BackendKind::Generic};
+    CHECK(backend_ping_url(gen) == "http://lan.local:8080/ping");
+    CHECK(backend_download_url(gen, StreamRequest{.m_stream_index = 0, .m_chunk_bytes = 4096}) ==
+          "http://lan.local:8080/download?bytes=4096");
+    CHECK_FALSE(backend_trace_url(gen).has_value());
+    CHECK_FALSE(backend_meta_url(gen).has_value());
+
+    const auto parsed = parse_cli(std::vector<std::string_view>{"--backend", "librespeed"});
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->m_config.m_backend == BackendKind::LibreSpeed);
+    CHECK_FALSE(parse_cli(std::vector<std::string_view>{"--backend", "nope"}).has_value());
+}

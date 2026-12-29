@@ -104,6 +104,12 @@ static auto to_cpp_config(const SpConfig* cfg) -> speedtest::SpeedTestConfig {
         case SP_IP_AUTO:
         default: out.m_ip_version = speedtest::IpVersion::Auto; break;
     }
+    switch (cfg->backend) {
+        case SP_BACKEND_LIBRESPEED: out.m_backend = speedtest::BackendKind::LibreSpeed; break;
+        case SP_BACKEND_GENERIC: out.m_backend = speedtest::BackendKind::Generic; break;
+        case SP_BACKEND_CLOUDFLARE:
+        default: out.m_backend = speedtest::BackendKind::Cloudflare; break;
+    }
     out.m_run_latency = cfg->skip_latency == 0;
     out.m_run_download = cfg->skip_download == 0;
     out.m_run_upload = cfg->skip_upload == 0;
