@@ -1,6 +1,7 @@
 #include "cli/app.hpp"
 
 #include "cli/cli.hpp"
+#include "cli/storage.hpp"
 #include "cli/view.hpp"
 #include "core/domain.hpp"
 #include "core/metrics.hpp"
@@ -42,6 +43,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace speedtest {
 
@@ -202,6 +204,7 @@ format_non_tui_output(const TestResult& result, const CliOptions& options, bool 
         case OutputMode::Quiet: return format_quiet_summary(result, options.m_unit);
         case OutputMode::Cli:
         case OutputMode::Tui:
+        case OutputMode::History:
         case OutputMode::Help:
         case OutputMode::Version: return format_cli_summary(result, use_color, options.m_unit);
     }
@@ -247,13 +250,34 @@ format_non_tui_output(const TestResult& result, const CliOptions& options, bool 
     return !stop_token.stop_requested();
 }
 
+[[nodiscard]] static auto
+persist_and_format_result(const TestResult& result, const CliOptions& options, bool use_color, bool first_iteration)
+    -> Result<void> {
+    const bool machine_mode =
+        options.m_mode == OutputMode::Json || options.m_mode == OutputMode::Csv || options.m_mode == OutputMode::Quiet;
+    const auto history_path = default_history_path();
+    const auto prev_entries =
+        (history_path && !machine_mode) ? load_history(*history_path, 1) : std::vector<HistoryEntry>{};
+
+    auto payload = format_non_tui_output(result, options, use_color, first_iteration);
+    if (!machine_mode && !prev_entries.empty()) {
+        payload += format_history_delta(result, prev_entries.back());
+    }
+    if (const auto written = emit_output(payload, options, !first_iteration); !written) {
+        return std::unexpected(written.error());
+    }
+    if (!options.m_no_history && history_path) {
+        [[maybe_unused]] const auto saved = append_history(*history_path, result);
+    }
+    return {};
+}
+
 [[nodiscard]] static auto run_cli_or_json(const CliOptions& options) -> Result<int> {
     const CurlGlobalGuard curl_guard{};
     const bool machine_mode =
         options.m_mode == OutputMode::Json || options.m_mode == OutputMode::Csv || options.m_mode == OutputMode::Quiet;
     const bool stderr_tty = is_tty_stderr();
-    const bool stdout_tty = is_tty_stdout();
-    const bool use_color = resolve_color(options.m_color, stdout_tty);
+    const bool use_color = resolve_color(options.m_color, is_tty_stdout());
     const bool show_progress = !machine_mode && stderr_tty;
 
     const std::stop_source stop_source{};
@@ -270,8 +294,7 @@ format_non_tui_output(const TestResult& result, const CliOptions& options, bool 
             model = update(std::move(model), msg);
             if (show_progress) {
                 model = update(std::move(model), TickMsg{.m_frame = ++frame});
-                const auto line = "\r\x1b[2K" + render_cli_progress(model);
-                write_stderr(line);
+                write_stderr("\r\x1b[2K" + render_cli_progress(model));
             }
         };
 
@@ -288,10 +311,8 @@ format_non_tui_output(const TestResult& result, const CliOptions& options, bool 
             }
             return std::unexpected(result.error());
         }
-
-        const auto payload = format_non_tui_output(*result, options, use_color, first_iteration);
-        if (const auto written = emit_output(payload, options, !first_iteration); !written) {
-            return std::unexpected(written.error());
+        if (const auto emitted = persist_and_format_result(*result, options, use_color, first_iteration); !emitted) {
+            return std::unexpected(emitted.error());
         }
         first_iteration = false;
 
@@ -299,7 +320,6 @@ format_non_tui_output(const TestResult& result, const CliOptions& options, bool 
             write_stderr(sla.error().m_message + "\n");
             exit_code = EXIT_THRESHOLD_FAILED;
         }
-
         if (options.m_repeat_interval_s == 0 || !wait_for_repeat(options.m_repeat_interval_s, stop_token)) {
             break;
         }
@@ -449,6 +469,12 @@ auto run_app(const CliOptions& options, std::string_view program_name) -> Result
     switch (options.m_mode) {
         case OutputMode::Help: std::print("{}", format_help(program_name)); return 0;
         case OutputMode::Version: std::println("speedtest {}", VERSION); return 0;
+        case OutputMode::History: {
+            const auto path = default_history_path();
+            const auto entries = path ? load_history(*path, options.m_history_limit) : std::vector<HistoryEntry>{};
+            std::print("{}", format_history_table(entries, options.m_unit));
+            return 0;
+        }
         case OutputMode::Cli:
         case OutputMode::Json:
         case OutputMode::Csv:

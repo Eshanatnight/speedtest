@@ -1,4 +1,5 @@
 #include "cli/cli.hpp"
+#include "cli/storage.hpp"
 #include "cli/view.hpp"
 #include "core/domain.hpp"
 #include "core/metrics.hpp"
@@ -498,4 +499,43 @@ TEST_CASE("FTXUI render_tui outputs expected sections and error banner", "[view]
 
     m.m_phase = Phase::Download;
     CHECK(render_cli_progress(m).contains("Download"));
+}
+
+TEST_CASE("config INI and JSONL history helpers round-trip cleanly", "[storage]") {
+    constexpr std::string_view INI = "# comment\n"
+                                     "streams = 6\n"
+                                     "units = mbs\n"
+                                     "no_color = true\n"
+                                     "no_history = true\n";
+    const auto cfg_args = parse_config_ini(INI);
+    REQUIRE(cfg_args.size() == 6);
+    CHECK(cfg_args[0] == "--streams");
+    CHECK(cfg_args[1] == "6");
+    CHECK(cfg_args[4] == "--no-color");
+    CHECK(cfg_args[5] == "--no-history");
+
+    const TestResult res{
+        .m_metadata = make_metadata("203.0.113.1", "ISP", "Pune", "", "IN", "BOM"),
+        .m_latency = LatencyStats{.m_avg_ms = 12.5},
+        .m_download_loaded_latency = LatencyStats{.m_avg_ms = 16.0},
+        .m_download = TransferStats{.m_mbps = 200.0},
+        .m_upload = TransferStats{.m_mbps = 80.0},
+        .m_endpoint = "https://speed.cloudflare.com",
+        .m_streams = 4,
+        .m_timestamp_utc = "2026-12-29T08:00:00Z",
+    };
+    const auto line = format_history_jsonl(res);
+    const auto parsed = parse_history_jsonl(line, 10);
+    REQUIRE(parsed.size() == 1);
+    CHECK(parsed[0].m_colo == "BOM");
+    CHECK(parsed[0].m_download_mbps == Approx(200.0));
+    CHECK(parsed[0].m_upload_mbps == Approx(80.0));
+    CHECK(parsed[0].m_bloat_grade == "A+");
+
+    const auto table = format_history_table(parsed, SpeedUnit::Mbps);
+    CHECK(table.contains("BOM"));
+    CHECK(table.contains("200.00 Mbps"));
+
+    const auto delta = format_history_delta(res, parsed[0]);
+    CHECK(delta.contains("+0.00 Mbps"));
 }

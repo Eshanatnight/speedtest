@@ -163,6 +163,7 @@ endif()
 if(SPEEDTEST_BUILD_CLI)
     add_library(speedtest_ui STATIC
         src/cli/cli.cpp
+        src/cli/storage.cpp
         src/cli/view.cpp
         src/cli/app.cpp
     )
