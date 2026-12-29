@@ -14,6 +14,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +32,8 @@ static constexpr std::size_t MAX_DURATION_SECONDS = 60;
 static constexpr std::size_t MIN_REPEAT_SECONDS = 5;
 static constexpr std::size_t MAX_REPEAT_SECONDS = 86'400;
 static constexpr std::size_t DEFAULT_WATCH_INTERVAL_SECONDS = 60;
+static constexpr std::size_t MIN_HISTORY_LIMIT = 1;
+static constexpr std::size_t MAX_HISTORY_LIMIT = 500;
 static constexpr std::size_t QUICK_PING_COUNT = 5;
 static constexpr std::size_t QUICK_STREAM_COUNT = 2;
 static constexpr std::int64_t QUICK_DURATION_SECONDS = 4;
@@ -232,6 +235,13 @@ struct OptionFlag {
             })
             .transform([&](double val) -> void { state.m_options.m_max_ping_ms = val; });
     }
+    if (arg == "--history-limit") {
+        return take_value(args, idx, arg)
+            .and_then([](std::string_view val) -> Result<std::size_t> {
+                return parse_bounded_size(val, "--history-limit", MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT);
+            })
+            .transform([&](std::size_t limit) -> void { state.m_options.m_history_limit = limit; });
+    }
     return std::unexpected(AppError{
         .m_kind = ErrorKind::InvalidArgument,
         .m_message = std::format("Unknown option: '{}'. Use --help for usage.", arg),
@@ -301,6 +311,34 @@ struct OptionFlag {
     return parse_extended_value_option(arg, args, idx, state);
 }
 
+[[nodiscard]] static auto parse_phase_flag(std::string_view arg, CliParseState& state) -> std::optional<Result<void>> {
+    if (arg == "-4" || arg == "--ipv4") {
+        return set_ip_version(state, IpVersion::V4);
+    }
+    if (arg == "-6" || arg == "--ipv6") {
+        return set_ip_version(state, IpVersion::V6);
+    }
+    if (arg == "--skip-latency") {
+        state.m_options.m_config.m_run_latency = false;
+        return Result<void>{};
+    }
+    if (arg == "--skip-download") {
+        state.m_options.m_config.m_run_download = false;
+        return Result<void>{};
+    }
+    if (arg == "--skip-upload") {
+        state.m_options.m_config.m_run_upload = false;
+        return Result<void>{};
+    }
+    if (arg == "--latency-only") {
+        state.m_options.m_config.m_run_latency = true;
+        state.m_options.m_config.m_run_download = false;
+        state.m_options.m_config.m_run_upload = false;
+        return Result<void>{};
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] static auto
 parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std::size_t& idx, CliParseState& state)
     -> Result<void> {
@@ -325,6 +363,13 @@ parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std:
     if (arg == "--quiet") {
         return set_cli_mode(state, OutputMode::Quiet);
     }
+    if (arg == "--history" || arg == "history") {
+        return set_cli_mode(state, OutputMode::History);
+    }
+    if (arg == "--no-history") {
+        state.m_options.m_no_history = true;
+        return {};
+    }
     if (arg == "--watch") {
         if (state.m_options.m_repeat_interval_s == 0) {
             state.m_options.m_repeat_interval_s = DEFAULT_WATCH_INTERVAL_SECONDS;
@@ -343,29 +388,8 @@ parse_cli_arg(std::string_view arg, std::span<const std::string_view> args, std:
         state.m_options.m_quick = true;
         return {};
     }
-    if (arg == "-4" || arg == "--ipv4") {
-        return set_ip_version(state, IpVersion::V4);
-    }
-    if (arg == "-6" || arg == "--ipv6") {
-        return set_ip_version(state, IpVersion::V6);
-    }
-    if (arg == "--skip-latency") {
-        state.m_options.m_config.m_run_latency = false;
-        return {};
-    }
-    if (arg == "--skip-download") {
-        state.m_options.m_config.m_run_download = false;
-        return {};
-    }
-    if (arg == "--skip-upload") {
-        state.m_options.m_config.m_run_upload = false;
-        return {};
-    }
-    if (arg == "--latency-only") {
-        state.m_options.m_config.m_run_latency = true;
-        state.m_options.m_config.m_run_download = false;
-        state.m_options.m_config.m_run_upload = false;
-        return {};
+    if (auto handled = parse_phase_flag(arg, state)) {
+        return *handled;
     }
     return parse_cli_value_option(arg, args, idx, state);
 }
@@ -458,6 +482,7 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --json              Emit final result as JSON to stdout\n"
                        "  --csv               Emit final result as CSV to stdout\n"
                        "  --quiet             Emit a single compact summary line\n"
+                       "  --history           Display saved run history (also: `sp history`)\n"
                        "\n"
                        "Options:\n"
                        "  --quick             Quick preset (5 pings, 2 streams, 4s per phase)\n"
@@ -472,6 +497,8 @@ auto format_help(std::string_view program_name) -> std::string {
                        "  --min-download <m>  Exit 2 if download Mbps is below threshold\n"
                        "  --min-upload <m>    Exit 2 if upload Mbps is below threshold\n"
                        "  --max-ping <ms>     Exit 2 if average ping ms exceeds threshold\n"
+                       "  --no-history        Do not append completed runs to history\n"
+                       "  --history-limit <n> Number of history entries to display (1..500)\n"
                        "  -4, --ipv4          Force IPv4\n"
                        "  -6, --ipv6          Force IPv6\n"
                        "  --latency-only      Run only latency probes\n"

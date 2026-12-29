@@ -18,6 +18,7 @@ enum class OutputMode : std::uint8_t {
     Json,
     Csv,
     Quiet,
+    History,
     Help,
     Version,
 };
@@ -28,11 +29,15 @@ enum class ColorPolicy : std::uint8_t {
     Never,
 };
 
+inline constexpr std::size_t DEFAULT_CLI_HISTORY_LIMIT = 20;
+
 struct CliOptions {
     OutputMode m_mode = OutputMode::Cli;
     ColorPolicy m_color = ColorPolicy::Auto;
     SpeedUnit m_unit = SpeedUnit::Auto;
     bool m_quick = false;
+    bool m_no_history = false;
+    std::size_t m_history_limit = DEFAULT_CLI_HISTORY_LIMIT;
     std::string m_output_path{};
     std::size_t m_repeat_interval_s = 0;
     std::optional<double> m_min_download_mbps{};

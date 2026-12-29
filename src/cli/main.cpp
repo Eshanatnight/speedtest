@@ -1,5 +1,6 @@
 #include "cli/app.hpp"
 #include "cli/cli.hpp"
+#include "cli/storage.hpp"
 #include "core/domain.hpp"
 
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <print>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,14 +17,23 @@ auto main(int argc, char* argv[]) -> int {
     try {
         const std::span<char* const> raw_args{argv, static_cast<std::size_t>(argc)};
         const std::string_view program_name = raw_args.empty() ? "sp" : std::string_view{raw_args.front()};
-        const auto cli_args = raw_args | std::views::drop(1) |
-                              std::views::transform([](const char* arg) -> std::string_view { return arg; }) |
-                              std::ranges::to<std::vector>();
+        const auto cfg_path = speedtest::default_config_path();
+        const std::vector<std::string> config_args =
+            cfg_path ? speedtest::load_config_args(*cfg_path) : std::vector<std::string>{};
 
-        const auto outcome = speedtest::parse_cli(cli_args).and_then(
-            [program_name](const speedtest::CliOptions& opts) -> speedtest::Result<int> {
-                return speedtest::run_app(opts, program_name);
-            });
+        std::vector<std::string_view> combined_args;
+        combined_args.reserve(config_args.size() + raw_args.size());
+        for (const auto& cfg_arg : config_args) {
+            combined_args.emplace_back(cfg_arg);
+        }
+        for (const char* raw_arg : raw_args | std::views::drop(1)) {
+            combined_args.emplace_back(raw_arg);
+        }
+
+        const auto outcome = speedtest::parse_cli(combined_args)
+                                 .and_then([program_name](const speedtest::CliOptions& opts) -> speedtest::Result<int> {
+                                     return speedtest::run_app(opts, program_name);
+                                 });
 
         if (!outcome) {
             std::println(stderr, "error: {}", outcome.error().m_message);
