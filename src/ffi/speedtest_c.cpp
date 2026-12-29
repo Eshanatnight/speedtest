@@ -34,9 +34,24 @@ struct SpRunner {
     std::mutex m_mutex;
     std::optional<std::stop_source> m_stop_source;
     std::atomic<bool> m_cancel_requested{false};
+    std::atomic<bool> m_running{false};
 };
 
 namespace {
+
+class RunFlagGuard {
+public:
+    explicit RunFlagGuard(std::atomic<bool>& flag) noexcept : m_flag(flag) {}
+    ~RunFlagGuard() { m_flag.store(false, std::memory_order_release); }
+
+    RunFlagGuard(const RunFlagGuard&) = delete;
+    auto operator=(const RunFlagGuard&) -> RunFlagGuard& = delete;
+    RunFlagGuard(RunFlagGuard&&) = delete;
+    auto operator=(RunFlagGuard&&) -> RunFlagGuard& = delete;
+
+private:
+    std::atomic<bool>& m_flag;
+};
 
 // Keep a single process-wide libcurl global initialization alive.
 auto ensure_curl_initialized() -> void {
@@ -584,8 +599,20 @@ auto sp_runner_cancel(SpRunner* runner) -> void {
 
 auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, void* userdata) -> int {
     if (runner == nullptr) {
-        return -1;
+        return SP_RUN_ERROR;
     }
+    bool expected = false;
+    if (!runner->m_running.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        emit_c_msg(speedtest::TestFailedMsg{.m_error =
+                                                speedtest::AppError{
+                                                    .m_kind = speedtest::ErrorKind::InvalidArgument,
+                                                    .m_message = "speedtest runner is already executing",
+                                                }},
+                   cb, userdata);
+        return SP_RUN_BUSY;
+    }
+    const RunFlagGuard run_guard{runner->m_running};
+
     try {
         ensure_curl_initialized();
         const auto config = to_cpp_config(cfg);
@@ -609,28 +636,36 @@ auto sp_runner_run(SpRunner* runner, const SpConfig* cfg, SpEventCallback cb, vo
             if (res.error().m_kind == speedtest::ErrorKind::Cancelled || stop_token.stop_requested() ||
                 runner->m_cancel_requested.load(std::memory_order_acquire)) {
                 emit_c_msg(speedtest::TestCancelledMsg{}, cb, userdata);
-                return 1;
+                return SP_RUN_CANCELLED;
             }
             emit_c_msg(speedtest::TestFailedMsg{.m_error = res.error()}, cb, userdata);
-            return -1;
+            return SP_RUN_ERROR;
         }
-        return 0;
+        return SP_RUN_COMPLETED;
     } catch (const std::exception& exc) {
+        {
+            const std::scoped_lock lock{runner->m_mutex};
+            runner->m_stop_source.reset();
+        }
         emit_c_msg(speedtest::TestFailedMsg{.m_error =
                                                 speedtest::AppError{
                                                     .m_kind = speedtest::ErrorKind::Internal,
                                                     .m_message = exc.what(),
                                                 }},
                    cb, userdata);
-        return -1;
+        return SP_RUN_ERROR;
     } catch (...) {
+        {
+            const std::scoped_lock lock{runner->m_mutex};
+            runner->m_stop_source.reset();
+        }
         emit_c_msg(speedtest::TestFailedMsg{.m_error =
                                                 speedtest::AppError{
                                                     .m_kind = speedtest::ErrorKind::Internal,
                                                     .m_message = "unknown error in speedtest runner",
                                                 }},
                    cb, userdata);
-        return -1;
+        return SP_RUN_ERROR;
     }
 }
 

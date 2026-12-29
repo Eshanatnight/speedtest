@@ -12,9 +12,9 @@ use sys::{
     SP_ERROR_TERMINAL, SP_EVENT_CANCELLED, SP_EVENT_DOWNLOAD_PROGRESSED, SP_EVENT_FAILED,
     SP_EVENT_FINISHED, SP_EVENT_METADATA_RECEIVED, SP_EVENT_PHASE_CHANGED, SP_EVENT_PING_SAMPLED,
     SP_EVENT_UPLOAD_PROGRESSED, SP_PHASE_CANCELLED, SP_PHASE_COMPLETE, SP_PHASE_DOWNLOAD,
-    SP_PHASE_FAILED, SP_PHASE_IDLE, SP_PHASE_METADATA, SP_PHASE_PING, SP_PHASE_UPLOAD, SpConfig,
-    SpEvent, SpLatencyStats, SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot,
-    SpTransferSample, SpTransferStats,
+    SP_PHASE_FAILED, SP_PHASE_IDLE, SP_PHASE_METADATA, SP_PHASE_PING, SP_PHASE_UPLOAD, SP_RUN_BUSY,
+    SP_RUN_CANCELLED, SP_RUN_COMPLETED, SP_RUN_ERROR, SpConfig, SpEvent, SpLatencyStats,
+    SpMetadata, SpModel, SpQualityRating, SpRunner, SpSnapshot, SpTransferSample, SpTransferStats,
 };
 
 const FORMAT_BUF_CAP: usize = 256;
@@ -79,6 +79,7 @@ impl ErrorKind {
 
 /// Current execution phase mirroring `speedtest::Phase`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Phase {
     #[default]
     Idle,
@@ -133,6 +134,21 @@ impl Phase {
         // SAFETY: `sp_phase_label` always returns a valid pointer to a static NUL-terminated UTF-8 literal.
         unsafe { cstr_static(sys::sp_phase_label(self.to_raw())) }
     }
+}
+
+impl std::fmt::Display for Phase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Terminal outcome of a [`Runner::run`] invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RunOutcome {
+    /// All requested phases completed successfully.
+    Completed,
+    /// The run was cancelled before completing.
+    Cancelled,
 }
 
 /// Configuration for a speed test run.
@@ -351,6 +367,7 @@ pub struct QualityRating {
 
 /// Owned event emitted during a speed test run.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     PhaseChanged(Phase),
     MetadataReceived(Metadata),
@@ -659,17 +676,19 @@ impl Runner {
 
     /// Runs a blocking speed test, invoking `on_event` for each state transition or sample.
     ///
-    /// Returns `Ok(true)` when completed, `Ok(false)` when cancelled, or `Err` on failure.
+    /// Returns [`RunOutcome::Completed`] when finished, [`RunOutcome::Cancelled`] when cancelled,
+    /// or the underlying [`SpeedTestError`] reported by the runner.
     ///
     /// # Errors
-    /// Returns an error if `config.endpoint` is invalid or the network test fails.
+    /// Returns an error if `config.endpoint` is invalid, the runner is busy, or the network test fails.
     pub fn run<F: FnMut(Event)>(
         &self,
         config: &Config,
         mut on_event: F,
-    ) -> Result<bool, SpeedTestError> {
+    ) -> Result<RunOutcome, SpeedTestError> {
         struct TrampolineState<'a, F> {
             callback: &'a mut F,
+            last_error: Option<SpeedTestError>,
         }
 
         unsafe extern "C" fn trampoline<F: FnMut(Event)>(
@@ -685,29 +704,44 @@ impl Runner {
                 let state = unsafe { &mut *(userdata.cast::<TrampolineState<'_, F>>()) };
                 let raw = unsafe { &*event };
                 if let Some(ev) = Event::from_raw(raw) {
+                    if let Event::Failed(ref err) = ev {
+                        state.last_error = Some(err.clone());
+                    }
                     (state.callback)(ev);
                 }
             }));
         }
 
+        let mut last_error = None;
         let rc = config.with_c_config(|raw_cfg| {
             let mut state = TrampolineState {
                 callback: &mut on_event,
+                last_error: None,
             };
             let userdata = (&raw mut state).cast::<c_void>();
             // SAFETY: `self.ptr`, `raw_cfg`, and `userdata` remain valid for the entire blocking call.
-            unsafe {
+            let status = unsafe {
                 sys::sp_runner_run(self.ptr.as_ptr(), raw_cfg, Some(trampoline::<F>), userdata)
-            }
+            };
+            last_error = state.last_error;
+            status
         })?;
 
         match rc {
-            0 => Ok(true),
-            1 => Ok(false),
-            _ => Err(SpeedTestError {
+            SP_RUN_COMPLETED => Ok(RunOutcome::Completed),
+            SP_RUN_CANCELLED => Ok(RunOutcome::Cancelled),
+            SP_RUN_BUSY => Err(last_error.unwrap_or_else(|| SpeedTestError {
+                kind: ErrorKind::InvalidArgument,
+                message: "speedtest runner is already executing".to_owned(),
+            })),
+            SP_RUN_ERROR => Err(last_error.unwrap_or_else(|| SpeedTestError {
                 kind: ErrorKind::Network,
                 message: "speed test failed".to_owned(),
-            }),
+            })),
+            _ => Err(last_error.unwrap_or_else(|| SpeedTestError {
+                kind: ErrorKind::Internal,
+                message: format!("unexpected runner status: {rc}"),
+            })),
         }
     }
 }

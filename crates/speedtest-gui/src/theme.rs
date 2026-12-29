@@ -98,6 +98,7 @@ impl Palette {
             Phase::Download => self.download.mid,
             Phase::Upload => self.upload.mid,
             Phase::Idle | Phase::Metadata => self.download.end,
+            _ => self.text_muted,
         }
     }
 
