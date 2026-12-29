@@ -30,6 +30,11 @@ fn main() {
         .define("SPEEDTEST_WERROR", "ON")
         .build_target("speedtest_ffi");
 
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // cmake-rs overrides CMAKE_CXX_FLAGS* with cc-rs defaults, which omit /EHsc.
+        cfg.cxxflag("/EHsc");
+    }
+
     if env::var_os("CXX").is_none()
         && env::var_os("CMAKE_CXX_COMPILER").is_none()
         && let Some((cc, cxx)) = detect_llvm_toolchain()
@@ -105,8 +110,10 @@ fn main() {
 fn detect_curl_lib_name(curl_lib_dir: &Path) -> &'static str {
     let candidates = [
         ("libcurl-d.a", "curl-d"),
+        ("libcurl-d.lib", "libcurl-d"),
         ("curl-d.lib", "curl-d"),
         ("libcurl.a", "curl"),
+        ("libcurl.lib", "libcurl"),
         ("curl.lib", "curl"),
     ];
     for dir in [
