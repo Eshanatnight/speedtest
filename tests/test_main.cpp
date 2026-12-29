@@ -313,6 +313,26 @@ TEST_CASE("Elm update transitions model deterministically", "[state]") {
 
     m = update(std::move(m), QuitRequestedMsg{});
     CHECK(m.m_should_quit);
+
+    CHECK_FALSE(m.m_show_history);
+    m = update(std::move(m), ToggleHistoryMsg{});
+    CHECK(m.m_show_history);
+    m = update(std::move(m), HistoryLoadedMsg{
+                                 .m_rows = {HistoryRow{
+                                     .m_timestamp = "2026-12-29T08:00:00Z",
+                                     .m_colo = "BOM",
+                                     .m_grade = "A+",
+                                     .m_bloat_grade = "A",
+                                     .m_ping_avg_ms = 11.0,
+                                     .m_download_mbps = 300.0,
+                                     .m_upload_mbps = 120.0,
+                                 }},
+                             });
+    auto hist_doc = render_tui(m);
+    auto hist_screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(96), ftxui::Dimension::Fixed(24));
+    ftxui::Render(hist_screen, hist_doc);
+    CHECK(hist_screen.ToString().contains("HISTORY"));
+    CHECK(hist_screen.ToString().contains("BOM"));
 }
 
 TEST_CASE("chart scale, gauge ratio, histogram, and quality helpers", "[metrics]") {

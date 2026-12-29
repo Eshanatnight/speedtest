@@ -2,6 +2,7 @@
 
 mod app;
 mod charts;
+mod history;
 mod prefs;
 mod theme;
 

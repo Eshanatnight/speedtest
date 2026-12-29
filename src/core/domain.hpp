@@ -206,7 +206,23 @@ enum class GraphMode : std::uint8_t {
     Overlay,
 };
 
+struct HistoryRow {
+    std::string m_timestamp;
+    std::string m_colo;
+    std::string m_grade;
+    std::string m_bloat_grade;
+    double m_ping_avg_ms = 0.0;
+    double m_download_mbps = 0.0;
+    double m_upload_mbps = 0.0;
+};
+
 struct ToggleGraphModeMsg {};
+
+struct ToggleHistoryMsg {};
+
+struct HistoryLoadedMsg {
+    std::vector<HistoryRow> m_rows{};
+};
 
 struct QuitRequestedMsg {};
 
@@ -223,6 +239,8 @@ using Msg = std::variant<PhaseChangedMsg,
                          ResizedMsg,
                          RestartRequestedMsg,
                          ToggleGraphModeMsg,
+                         ToggleHistoryMsg,
+                         HistoryLoadedMsg,
                          QuitRequestedMsg>;
 
 struct Model {
@@ -230,6 +248,8 @@ struct Model {
     TerminalSize m_terminal{};
     bool m_use_color = true;
     GraphMode m_graph_mode = GraphMode::Split;
+    bool m_show_history = false;
+    std::vector<HistoryRow> m_history_rows{};
     Phase m_phase = Phase::Idle;
     std::size_t m_run_id = 1;
     std::size_t m_frame = 0;

@@ -27,6 +27,8 @@ template <class T>
         .m_terminal = prev.m_terminal,
         .m_use_color = prev.m_use_color,
         .m_graph_mode = prev.m_graph_mode,
+        .m_show_history = prev.m_show_history,
+        .m_history_rows = prev.m_history_rows,
         .m_phase = Phase::Metadata,
         .m_run_id = prev.m_run_id + 1,
         .m_frame = prev.m_frame,
@@ -156,6 +158,14 @@ auto update(Model state, const Msg& msg) -> Model {
             [&](const RestartRequestedMsg&) -> Model { return reset_for_new_run(state); },
             [&](const ToggleGraphModeMsg&) -> Model {
                 state.m_graph_mode = state.m_graph_mode == GraphMode::Split ? GraphMode::Overlay : GraphMode::Split;
+                return std::move(state);
+            },
+            [&](const ToggleHistoryMsg&) -> Model {
+                state.m_show_history = !state.m_show_history;
+                return std::move(state);
+            },
+            [&](const HistoryLoadedMsg& payload) -> Model {
+                state.m_history_rows = payload.m_rows;
                 return std::move(state);
             },
             [&](const QuitRequestedMsg&) -> Model {

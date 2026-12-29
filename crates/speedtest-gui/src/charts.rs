@@ -1,6 +1,8 @@
 //! GPU-accelerated vector gauges and live charts rendered with GPUI `canvas` and `PathBuilder`.
 
+use std::cell::Cell;
 use std::f32::consts::PI;
+use std::rc::Rc;
 
 use gpui_kit::{
     Bounds, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window, canvas,
@@ -118,12 +120,18 @@ pub struct TransferChartSpec {
     pub theme: Palette,
     pub is_active: bool,
     pub pulse_phase: f32,
+    pub hover_frac: Option<f32>,
+    pub bounds_slot: Option<Rc<Cell<Bounds<Pixels>>>>,
 }
 
 /// Renders a single download or upload area chart with dashed gridlines, average line, and live head dot.
 pub fn transfer_chart_canvas(spec: TransferChartSpec) -> impl IntoElement {
     canvas(
-        move |_, _, _| {},
+        move |bounds, _, _| {
+            if let Some(slot) = &spec.bounds_slot {
+                slot.set(bounds);
+            }
+        },
         move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
             paint_chart_grid(window, bounds, spec.theme);
 
@@ -158,6 +166,22 @@ pub fn transfer_chart_canvas(spec: TransferChartSpec) -> impl IntoElement {
                 spec.is_active,
                 spec.pulse_phase,
             );
+
+            if let Some(frac) = spec.hover_frac {
+                let x = ox + frac.clamp(0.0, 1.0) * w;
+                paint_dashed_v(
+                    window,
+                    x,
+                    oy,
+                    oy + h,
+                    DashStyle {
+                        dash: 3.0,
+                        gap: 3.0,
+                        width: 1.0,
+                        color: spec.theme.avg_line.alpha(0.8),
+                    },
+                );
+            }
         },
     )
     .size_full()

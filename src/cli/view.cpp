@@ -1203,6 +1203,36 @@ static auto draw_latency_bars(ftxui::Canvas& canvas, const LatencyBarSpec& spec,
            ftxui::size(ftxui::WIDTH, ftxui::EQUAL, DIST_CARD_WIDTH);
 }
 
+[[nodiscard]] static auto render_history_card(const Model& model, const Theme& theme) -> ftxui::Element {
+    const bool use_color = model.m_use_color;
+    const auto title_el = ftxui::hbox({
+        ftxui::text(" "),
+        colored_text("HISTORY", theme.m_dl_end, use_color) | ftxui::bold,
+        ftxui::text(" "),
+    });
+
+    if (model.m_history_rows.empty()) {
+        return styled_window(title_el,
+                             colored_text("no saved runs yet", theme.m_muted, use_color) | ftxui::dim | ftxui::center,
+                             theme.m_border_idle, use_color) |
+               ftxui::flex;
+    }
+
+    ftxui::Elements rows;
+    rows.push_back(colored_text(std::format("{:<20} {:<5} {:>8} {:>12} {:>12} {:<5} {:<5}", "TIME", "COLO", "PING",
+                                            "DOWN", "UP", "GRD", "BLT"),
+                                theme.m_muted, use_color) |
+                   ftxui::dim);
+    for (const auto& entry : model.m_history_rows | std::views::reverse) {
+        rows.push_back(ftxui::text(std::format(
+            "{:<20} {:<5} {:>6.1f}ms {:>12} {:>12} {:<5} {:<5}", entry.m_timestamp.empty() ? "—" : entry.m_timestamp,
+            entry.m_colo.empty() ? "—" : entry.m_colo, entry.m_ping_avg_ms, format_speed(entry.m_download_mbps),
+            format_speed(entry.m_upload_mbps), entry.m_grade.empty() ? "—" : entry.m_grade,
+            entry.m_bloat_grade.empty() ? "—" : entry.m_bloat_grade)));
+    }
+    return styled_window(title_el, ftxui::vbox(std::move(rows)), theme.m_border_idle, use_color) | ftxui::flex;
+}
+
 [[nodiscard]] static auto render_stepper_and_progress(const Model& model, const Theme& theme) -> ftxui::Element {
     constexpr std::array<std::pair<int, std::string_view>, 5> STEPS = {
         {
@@ -1358,12 +1388,16 @@ auto render_tui(const Model& model) -> ftxui::Element {
             render_speed_dial_card("UPLOAD", ul_shown, ul_peak, ul_has, model.m_phase == Phase::Upload, model.m_frame,
                                    upload_palette(theme), theme, use_color),
         }),
-        std::move(graphs) | ftxui::flex,
-        ftxui::hbox({
+    };
+    if (model.m_show_history) {
+        body.push_back(render_history_card(model, theme));
+    } else {
+        body.push_back(std::move(graphs) | ftxui::flex);
+        body.push_back(ftxui::hbox({
             render_latency_graph_card(model, theme),
             render_distribution_card(model, theme),
-        }),
-    };
+        }));
+    }
 
     if (model.m_error) {
         body.push_back(ftxui::hbox({
@@ -1377,6 +1411,8 @@ auto render_tui(const Model& model) -> ftxui::Element {
         colored_text(" Rerun  ", theme.m_muted, use_color),
         ftxui::text("[g]") | ftxui::bold,
         colored_text(std::format(" View: {}  ", mode_label), theme.m_muted, use_color),
+        ftxui::text("[h]") | ftxui::bold,
+        colored_text(" History  ", theme.m_muted, use_color),
         ftxui::text("[q]") | ftxui::bold,
         colored_text(" Quit", theme.m_muted, use_color),
         ftxui::filler(),
