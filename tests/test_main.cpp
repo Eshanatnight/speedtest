@@ -363,6 +363,18 @@ TEST_CASE("chart scale, gauge ratio, histogram, and quality helpers", "[metrics]
     const auto grade_d = compute_quality_rating(poor_lat, slow_dl, slow_ul);
     REQUIRE(grade_d.has_value());
     CHECK(grade_d->m_grade == "D");
+
+    CHECK_FALSE(compute_bufferbloat_rating(std::nullopt, great_lat, std::nullopt).has_value());
+    CHECK_FALSE(compute_bufferbloat_rating(great_lat, std::nullopt, std::nullopt).has_value());
+    const auto bloat_ap = compute_bufferbloat_rating(great_lat, LatencyStats{.m_avg_ms = 12.0}, std::nullopt);
+    REQUIRE(bloat_ap.has_value());
+    CHECK(bloat_ap->m_grade == "A+");
+    const auto bloat_a = compute_bufferbloat_rating(great_lat, LatencyStats{.m_avg_ms = 28.0}, std::nullopt);
+    REQUIRE(bloat_a.has_value());
+    CHECK(bloat_a->m_grade == "A");
+    const auto bloat_f = compute_bufferbloat_rating(great_lat, std::nullopt, LatencyStats{.m_avg_ms = 450.0});
+    REQUIRE(bloat_f.has_value());
+    CHECK(bloat_f->m_grade == "F");
 }
 
 TEST_CASE("FTXUI render_tui outputs expected sections and error banner", "[view]") {

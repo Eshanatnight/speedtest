@@ -35,7 +35,8 @@ typedef enum SpEventKind {
     SP_EVENT_UPLOAD_PROGRESSED = 4,
     SP_EVENT_FINISHED = 5,
     SP_EVENT_FAILED = 6,
-    SP_EVENT_CANCELLED = 7
+    SP_EVENT_CANCELLED = 7,
+    SP_EVENT_LOADED_LATENCY = 8
 } SpEventKind;
 
 typedef enum SpIpVersion {
@@ -107,6 +108,13 @@ typedef struct SpQualityRating {
     uint8_t valid;
 } SpQualityRating;
 
+typedef struct SpBufferbloatRating {
+    const char* grade;
+    const char* label;
+    double delta_ms;
+    uint8_t valid;
+} SpBufferbloatRating;
+
 typedef struct SpEvent {
     uint8_t kind;
     uint8_t phase;
@@ -125,11 +133,12 @@ typedef struct SpEvent {
 typedef struct SpSnapshot {
     uint8_t phase;
     uint8_t has_latency;
+    uint8_t has_dl_loaded_latency;
+    uint8_t has_ul_loaded_latency;
     uint8_t has_download;
     uint8_t has_upload;
     uint8_t has_error;
     uint8_t error_kind;
-    uint8_t _pad[2];
     size_t run_id;
     size_t stream_count;
     uint64_t phase_duration_s;
@@ -140,6 +149,8 @@ typedef struct SpSnapshot {
     const double* ping_samples_ms;
     size_t ping_samples_len;
     SpLatencyStats latency;
+    SpLatencyStats dl_loaded_latency;
+    SpLatencyStats ul_loaded_latency;
     double download_progress;
     double download_current_mbps;
     uint64_t download_bytes;
@@ -194,6 +205,12 @@ int sp_compute_quality_rating(
     const SpTransferStats* download,
     const SpTransferStats* upload,
     SpQualityRating* out_rating
+);
+int sp_compute_bufferbloat_rating(
+    const SpLatencyStats* unloaded,
+    const SpLatencyStats* download_loaded,
+    const SpLatencyStats* upload_loaded,
+    SpBufferbloatRating* out_rating
 );
 void sp_compute_histogram(
     const double* values,

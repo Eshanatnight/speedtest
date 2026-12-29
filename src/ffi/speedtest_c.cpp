@@ -280,6 +280,12 @@ static auto emit_c_msg(const speedtest::Msg& msg, SpEventCallback callback, void
                            event.ping_seq = payload.m_sequence;
                            event.ping_total = payload.m_total;
                        },
+                       [&](const speedtest::LoadedLatencyMsg& payload) noexcept -> void {
+                           event.kind = SP_EVENT_LOADED_LATENCY;
+                           event.phase = static_cast<std::uint8_t>(payload.m_phase);
+                           event.has_rtt = 1U;
+                           event.rtt_ms = payload.m_rtt_ms;
+                       },
                        [&](const speedtest::DownloadProgressedMsg& payload) noexcept -> void {
                            event.kind = SP_EVENT_DOWNLOAD_PROGRESSED;
                            event.sample = to_c_sample(payload.m_sample);
@@ -441,6 +447,30 @@ auto sp_compute_quality_rating(const SpLatencyStats* latency,
     return 1;
 }
 
+auto sp_compute_bufferbloat_rating(const SpLatencyStats* unloaded, // NOLINT(bugprone-easily-swappable-parameters)
+                                   const SpLatencyStats* download_loaded,
+                                   const SpLatencyStats* upload_loaded,
+                                   SpBufferbloatRating* out_rating) -> int {
+    if (out_rating == nullptr) {
+        return 0;
+    }
+    *out_rating = SpBufferbloatRating{.grade = "", .label = "", .delta_ms = 0.0, .valid = 0};
+    const auto base = unloaded != nullptr ? std::optional{to_cpp_latency(*unloaded)} : std::nullopt;
+    const auto dl_lat = download_loaded != nullptr ? std::optional{to_cpp_latency(*download_loaded)} : std::nullopt;
+    const auto ul_lat = upload_loaded != nullptr ? std::optional{to_cpp_latency(*upload_loaded)} : std::nullopt;
+    const auto rating = speedtest::compute_bufferbloat_rating(base, dl_lat, ul_lat);
+    if (!rating) {
+        return 0;
+    }
+    *out_rating = SpBufferbloatRating{
+        .grade = rating->m_grade.data(), // NOLINT(bugprone-suspicious-stringview-data-usage)
+        .label = rating->m_label.data(), // NOLINT(bugprone-suspicious-stringview-data-usage)
+        .delta_ms = rating->m_delta_ms,
+        .valid = 1,
+    };
+    return 1;
+}
+
 auto sp_compute_histogram(const double* values,
                           std::size_t count, // NOLINT(bugprone-easily-swappable-parameters)
                           std::size_t bins,
@@ -512,6 +542,12 @@ auto sp_model_apply_event(SpModel* model, const SpEvent* event) -> void {
                     .m_total = event->ping_total,
                 };
                 break;
+            case SP_EVENT_LOADED_LATENCY:
+                msg = speedtest::LoadedLatencyMsg{
+                    .m_phase = to_cpp_phase(event->phase),
+                    .m_rtt_ms = event->rtt_ms,
+                };
+                break;
             case SP_EVENT_DOWNLOAD_PROGRESSED:
                 msg = speedtest::DownloadProgressedMsg{
                     .m_sample = to_cpp_sample(event->sample),
@@ -577,6 +613,14 @@ auto sp_model_snapshot(const SpModel* model, SpSnapshot* out_snapshot) -> void {
     if (inner.m_latency) {
         out_snapshot->has_latency = 1;
         out_snapshot->latency = to_c_latency(*inner.m_latency);
+    }
+    if (inner.m_dl_loaded_latency) {
+        out_snapshot->has_dl_loaded_latency = 1;
+        out_snapshot->dl_loaded_latency = to_c_latency(*inner.m_dl_loaded_latency);
+    }
+    if (inner.m_ul_loaded_latency) {
+        out_snapshot->has_ul_loaded_latency = 1;
+        out_snapshot->ul_loaded_latency = to_c_latency(*inner.m_ul_loaded_latency);
     }
     out_snapshot->download_progress = inner.m_download_progress;
     out_snapshot->download_current_mbps = inner.m_download_current_mbps;

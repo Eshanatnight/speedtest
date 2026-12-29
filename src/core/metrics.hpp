@@ -22,6 +22,12 @@ struct QualityRating {
     std::string_view m_label;
 };
 
+struct BufferbloatRating {
+    std::string_view m_grade;
+    std::string_view m_label;
+    double m_delta_ms = 0.0;
+};
+
 [[nodiscard]] constexpr auto compute_mbps(std::uint64_t bytes, double seconds) noexcept -> double {
     if (seconds <= 0.0) {
         return 0.0;
@@ -69,6 +75,10 @@ adaptive_chunk_bytes(double per_stream_mbps, double target_seconds, ChunkBounds 
                                           const std::optional<TransferStats>& download,
                                           const std::optional<TransferStats>& upload) noexcept
     -> std::optional<QualityRating>;
+[[nodiscard]] auto compute_bufferbloat_rating(const std::optional<LatencyStats>& unloaded,
+                                              const std::optional<LatencyStats>& download_loaded,
+                                              const std::optional<LatencyStats>& upload_loaded) noexcept
+    -> std::optional<BufferbloatRating>;
 
 [[nodiscard]] auto format_speed(double mbps) -> std::string;
 [[nodiscard]] auto format_axis_speed(double mbps) -> std::string;
