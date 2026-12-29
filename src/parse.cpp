@@ -465,7 +465,7 @@ auto format_help(std::string_view program_name) -> std::string {
                        "TUI controls:\n"
                        "  r / Enter           Rerun speed test\n"
                        "  q / Esc / Ctrl+C    Quit\n",
-                       program_name.empty() ? "speedtest" : program_name, DEFAULT_ENDPOINT);
+                       program_name.empty() ? "sp" : program_name, DEFAULT_ENDPOINT);
 }
 
 } // namespace speedtest

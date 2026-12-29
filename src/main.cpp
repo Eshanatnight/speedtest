@@ -14,7 +14,7 @@
 auto main(int argc, char* argv[]) -> int {
     try {
         const std::span<char* const> raw_args{argv, static_cast<std::size_t>(argc)};
-        const std::string_view program_name = raw_args.empty() ? "speedtest" : std::string_view{raw_args.front()};
+        const std::string_view program_name = raw_args.empty() ? "sp" : std::string_view{raw_args.front()};
         const auto cli_args = raw_args | std::views::drop(1) |
                               std::views::transform([](const char* arg) -> std::string_view { return arg; }) |
                               std::ranges::to<std::vector>();

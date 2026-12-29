@@ -145,11 +145,11 @@ target_link_libraries(speedtest_io
         CURL::libcurl
 )
 
-add_executable(speedtest src/main.cpp)
-target_compile_features(speedtest PRIVATE cxx_std_23)
-set_target_properties(speedtest PROPERTIES CXX_EXTENSIONS OFF)
-target_compile_options(speedtest PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
-target_link_libraries(speedtest PRIVATE speedtest_io)
+add_executable(sp src/main.cpp)
+target_compile_features(sp PRIVATE cxx_std_23)
+set_target_properties(sp PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(sp PRIVATE ${SPEEDTEST_WARNINGS} ${SPEEDTEST_SANITIZER_FLAGS})
+target_link_libraries(sp PRIVATE speedtest_io)
 
 if(BUILD_TESTING)
     enable_testing()

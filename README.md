@@ -64,22 +64,22 @@ clang-tidy -p build/debug \
 
 ```bash
 # Default CLI mode
-./build/debug/speedtest
+./build/debug/sp
 
 # Interactive FTXUI TUI mode
-./build/debug/speedtest --tui
+./build/debug/sp --tui
 
 # Quick test (5 pings, 2 streams, 4s per phase)
-./build/debug/speedtest --quick
+./build/debug/sp --quick
 
 # Machine-readable JSON output
-./build/debug/speedtest --json
+./build/debug/sp --json
 
 # Custom parameters and endpoint
-./build/debug/speedtest --pings 15 --streams 4 --duration 10 --endpoint https://speed.cloudflare.com
+./build/debug/sp --pings 15 --streams 4 --duration 10 --endpoint https://speed.cloudflare.com
 
 # Disable ANSI colors
-./build/debug/speedtest --no-color
+./build/debug/sp --no-color
 ```
 
 ### CLI Options
